@@ -2978,6 +2978,10 @@ namespace Windows
         case ACTION_CONNECT:
             sprintf(status_message, "%s", "");
             Actions::Connect();
+            if(remoteclient != nullptr && remoteclient->IsConnected())
+            {
+                set_focus_to_remote = true;
+            }
             break;
         case ACTION_DISCONNECT:
             sprintf(status_message, "%s", "");

@@ -18,10 +18,9 @@
 
 extern "C" {
 #include "orbis_jbc.h"
-int sceLncUtilInitialize(void);
-int sceLncUtilGetAppId(const char* TID);
-int sceLncUtilKillApp(uint32_t appId);
 }
+
+typedef int32_t (*SceSystemServiceLaunchAppFn)(const char *title_id, const char **argv, void *param);
 
 // The PS4 launch API uses this 24-byte layout. The OpenOrbis header's
 // LncAppParam is a different/larger shape and causes 0x80940005.
@@ -32,7 +31,7 @@ typedef struct
     uint32_t appAttr;
     uint32_t enableCrashReport;
     uint64_t checkFlag;
-} DaemonLncAppParam;
+} DaemonLaunchParam;
 
 int MD5_hash_compare(const std::string &file1, const std::string &file2)
 {
@@ -79,18 +78,15 @@ bool is_daemon_outdated(const std::string &title_id, const std::string &eboot_na
 }
 
 uint32_t launch_daemon(const std::string &title_id) {
-    sceLncUtilInitialize();
-
-    DaemonLncAppParam param;
+    DaemonLaunchParam param;
     memset(&param, 0, sizeof(param));
-    param.size = sizeof(DaemonLncAppParam);
+    param.size = sizeof(DaemonLaunchParam);
     param.userId = -1; // current active user
     param.appAttr = 0;
     param.enableCrashReport = 0;
     param.checkFlag = 0;
 
-    int32_t appid = sceLncUtilLaunchApp(title_id.c_str(), NULL,
-                                        reinterpret_cast<LncAppParam *>(&param));
+    int32_t appid = reinterpret_cast<SceSystemServiceLaunchAppFn>(sceSystemServiceLaunchApp)(title_id.c_str(), NULL, &param);
     return (uint32_t)appid;
 }
 
@@ -149,34 +145,6 @@ static bool copy_directory(const std::string &src, const std::string &dst)
     return ok;
 }
 
-bool is_daemon_running(const std::string &title_id)
-{
-    uint32_t appid = (uint32_t)sceLncUtilGetAppId(title_id.c_str());
-    return appid != 0 && (appid & ~0xFFFFFFu) == 0x60000000u;
-}
-
-bool stop_daemon(const std::string &title_id)
-{
-    if (!is_daemon_running(title_id))
-        return true;
-
-    uint32_t appid = (uint32_t)sceLncUtilGetAppId(title_id.c_str());
-    if (sceLncUtilKillApp(appid) != 0)
-    {
-        return false;
-    }
-
-    // Lnc tears the app down asynchronously.
-    for (int i = 0; i < 50; i++)
-    {
-        if (!is_daemon_running(title_id))
-            return true;
-        usleep(100000);
-    }
-
-    return false;
-}
-
 bool update_assets(const std::string &title_id, const std::string &eboot_name)
 {
     const std::string app0 = std::string("/mnt/sandbox/pfsmnt/") + APP_TITLE_ID + "-app0";
@@ -206,8 +174,6 @@ bool update_assets(const std::string &title_id, const std::string &eboot_name)
 
     if (daemon_missing || assets_outdated)
     {
-        stop_daemon(title_id);
-        
         if (!!mount_large_fs("/dev/da0x4.crypt", "/system", "exfatfs", "511", MNT_UPDATE))
         {
             return false;
@@ -263,12 +229,8 @@ bool update_assets(const std::string &title_id, const std::string &eboot_name)
 
 bool start_daemon(const std::string &title_id)
 {
-    uint32_t appid = (uint32_t)sceLncUtilGetAppId(title_id.c_str());
-    if (!is_daemon_running(title_id)) {
-        appid = launch_daemon(title_id);
-    }
-
-    return true;
+    uint32_t appid = launch_daemon(title_id);
+    return (int32_t)appid > 0 || appid == 0x8094000c;
 }
 
 int start_self(const std::string &self_path, const char* argv[])

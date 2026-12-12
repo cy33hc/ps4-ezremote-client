@@ -20,9 +20,7 @@
 #define LOADER_APP_TITLE_ID "RMTC00001"
 #define LOADER_DAEMON_PATH "/system/vsh/app"
 
-extern int sceLncUtilInitialize(void);
-extern int sceLncUtilGetAppId(const char *title_id);
-extern int sceLncUtilKillApp(uint32_t app_id);
+typedef int32_t (*SceSystemServiceLaunchAppFn)(const char *title_id, const char **argv, void *param);
 
 
 void Notify(const char *fmt, ...)
@@ -241,30 +239,6 @@ static bool IsDaemonOutdated(const char *title_id, const char *eboot_name)
     return strncmp(src, dst, 32) != 0;
 }
 
-bool is_daemon_running(const char *title_id)
-{
-    uint32_t app_id = (uint32_t)sceLncUtilGetAppId(title_id);
-    return app_id != 0 && (app_id & ~0xFFFFFFu) == 0x60000000u;
-}
-
-bool stop_daemon(const char *title_id)
-{
-    sceLncUtilInitialize();
-    if (!is_daemon_running(title_id))
-        return true;
-
-    uint32_t app_id = (uint32_t)sceLncUtilGetAppId(title_id);
-    sceLncUtilKillApp(app_id);
-
-    for (int i = 0; i < 50; i++)
-    {
-        if (!is_daemon_running(title_id))
-            return true;
-        usleep(100000);
-    }
-    return false;
-}
-
 static bool CopyDirectory(const char *src, const char *dst)
 {
     DIR *dir = opendir(src);
@@ -377,7 +351,7 @@ bool is_headless_mode(void)
 
 bool launch_daemon(const char *title_id)
 {
-    struct DaemonLncAppParam
+    struct DaemonLaunchParam
     {
         uint32_t size;
         int32_t userId;
@@ -386,16 +360,7 @@ bool launch_daemon(const char *title_id)
         uint64_t checkFlag;
     };
 
-    sceLncUtilInitialize();
-
-    // 0x8094000c means the daemon is already running; that is success for us.
-    if (is_daemon_running(title_id))
-    {
-        Notify("ezRemote Client daemon is already running");
-        return true;
-    }
-
-    struct DaemonLncAppParam param;
+    struct DaemonLaunchParam param;
     memset(&param, 0, sizeof(param));
     param.size = sizeof(param);
     param.userId = -1;
@@ -403,19 +368,9 @@ bool launch_daemon(const char *title_id)
     param.enableCrashReport = 0;
     param.checkFlag = 0;
 
-    int32_t app_id = sceLncUtilLaunchApp(title_id, NULL,
-                                         (LncAppParam *)&param);
-    if (app_id > 0)
-        return true;
-
-    // Launch is asynchronous; wait for the app id to appear.
-    for (int i = 0; i < 20; i++)
-    {
-        if (is_daemon_running(title_id))
-            return true;
-        usleep(100000);
-    }
-    return false;
+    int32_t app_id = ((SceSystemServiceLaunchAppFn)sceSystemServiceLaunchApp)(title_id, NULL, &param);
+    // Already running is success for the loader.
+    return app_id > 0 || app_id == (int32_t)0x8094000c;
 }
 
 int update_assets(const char *title_id, const char *eboot_name)
@@ -472,8 +427,6 @@ int update_assets(const char *title_id, const char *eboot_name)
     {
         return 0;
     }
-
-    stop_daemon(title_id);
 
     int mount_ret = mount_large_fs("/dev/da0x4.crypt", "/system", "exfatfs", "511", MNT_UPDATE);
     if (mount_ret != 0)

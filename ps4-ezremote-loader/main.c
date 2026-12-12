@@ -60,13 +60,6 @@ int main(int argc, char *argv[])
             Notify("ezRemote Client browse mode assets updated");
         }
 
-        if (updated > 0 && is_daemon_running("EZRC00001"))
-        {
-            Notify("Restarting ezRemote Client browse mode");
-            if (!stop_daemon("EZRC00001"))
-                Notify("Failed to stop the ezRemote Client daemon");
-        }
-
         if (launch_daemon("EZRC00001"))
         {
             terminate_jbc();

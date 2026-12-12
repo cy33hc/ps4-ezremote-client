@@ -163,6 +163,15 @@ void InitImgui()
 
 static int instance_lock_fd = -1;
 
+// The OpenOrbis headers have changed this prototype between SDK revisions
+// (some declare it with no parameters). Call through an explicit signature so
+// the source builds against either header while using the real ABI.
+typedef uint32_t (*SceSysmoduleLoadModuleInternalFn)(uint32_t);
+static inline uint32_t LoadInternalSysmodule(uint32_t id)
+{
+	return reinterpret_cast<SceSysmoduleLoadModuleInternalFn>(sceSysmoduleLoadModuleInternal)(id);
+}
+
 static void Shutdown()
 {
 	// Idempotent: the render loop, /stop and atexit can all reach this path.
@@ -251,17 +260,17 @@ int main(int argc, char *argv[])
 
 	// load common modules
 #ifndef EZREMOTE_HEADLESS_APP
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_IME_DIALOG) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_IME_DIALOG) < 0) return 0;
 #endif
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE) < 0) return 0;
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE) < 0) return 0;
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_BGFT) < 0) return 0;
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_APP_INST_UTIL) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_BGFT) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_APP_INST_UTIL) < 0) return 0;
 #ifndef EZREMOTE_HEADLESS_APP
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD) < 0) return 0;
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_AUDIOOUT) < 0 || sceAudioOutInit() != 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_PAD) < 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_AUDIOOUT) < 0 || sceAudioOutInit() != 0) return 0;
 #endif
-	if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET) < 0 || sceNetInit() != 0) return 0;
+	if (LoadInternalSysmodule(ORBIS_SYSMODULE_INTERNAL_NET) < 0 || sceNetInit() != 0) return 0;
 
 	sceNetPoolCreate("ezremote_client", NET_HEAP_SIZE, 0);
 

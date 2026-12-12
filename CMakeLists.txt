@@ -4,7 +4,7 @@ project(ezremote_client)
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DDONT_HAVE_STRUPR")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fpermissive")
-set(APP_VERSION "02.12")
+set(APP_VERSION "02.13")
 
 # Shared by both builds. The headless build compiles the same code with
 # EZREMOTE_HEADLESS_APP set and without the native UI sources.
@@ -131,7 +131,6 @@ target_link_libraries(ezremote_client
   SceNet
   SceBgft
   SceAppInstUtil
-  SceLncUtil
 )
 
 # Ship the client version inside the package. The server's launcher reads it
@@ -239,14 +238,13 @@ target_link_libraries(ezremote_loader
   kernel
   SceSysmodule
   SceSystemService
-  SceLncUtil
   SceNet
   SceUserService
 )
 set_target_properties(ezremote_loader PROPERTIES SKIP_BUILD_RPATH TRUE)
 
 add_self(ezremote_loader)
-add_pkg(ezremote_loader "${CMAKE_SOURCE_DIR}/data" "RMTC00001" "ezRemote Client" "${APP_VERSION}" 32 0)
+add_pkg(ezremote_loader "${CMAKE_SOURCE_DIR}/data" "RMTC00001" "ezRemote Client" "${APP_VERSION}")
 
 # The loader package carries both client self payloads.
 add_dependencies(ezremote_loader_pkg ezremote_client_nativeui_self ezremote_client_daemon_self)
