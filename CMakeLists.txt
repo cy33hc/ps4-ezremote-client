@@ -131,6 +131,7 @@ target_link_libraries(ezremote_client
   SceNet
   SceBgft
   SceAppInstUtil
+  SceRandom
 )
 
 # Ship the client version inside the package. The server's launcher reads it
@@ -200,6 +201,7 @@ target_link_libraries(ezremote_client_headless
   SceNet
   SceBgft
   SceAppInstUtil
+  SceRandom
 )
 set_target_properties(ezremote_client_headless PROPERTIES SKIP_BUILD_RPATH TRUE)
 
@@ -244,7 +246,7 @@ target_link_libraries(ezremote_loader
 set_target_properties(ezremote_loader PROPERTIES SKIP_BUILD_RPATH TRUE)
 
 add_self(ezremote_loader)
-add_pkg(ezremote_loader "${CMAKE_SOURCE_DIR}/data" "RMTC00001" "ezRemote Client" "${APP_VERSION}")
+add_pkg(ezremote_loader "${CMAKE_SOURCE_DIR}/data" "RMTC00001" "ezRemote Client" "${APP_VERSION}" 32)
 
 # The loader package carries both client self payloads.
 add_dependencies(ezremote_loader_pkg ezremote_client_nativeui_self ezremote_client_daemon_self)
