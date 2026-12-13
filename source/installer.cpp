@@ -63,6 +63,28 @@ static std::map<std::string, SplitPkgInstallData *> split_pkg_install_data_list;
 static std::mutex split_pkg_mutex;
 static std::condition_variable split_pkg_cv;
 
+// libSceBgft writes an 88-byte progress structure whose length and
+// transferred fields are 64-bit. The SDK header declares them as 32-bit,
+// which both truncates progress and makes completion checks miss the end of
+// large packages.
+struct BgftTaskProgress
+{
+	uint32_t bits;
+	int32_t errorResult;
+	uint64_t length;
+	uint64_t transferred;
+	uint64_t lengthTotal;
+	uint64_t transferredTotal;
+	uint32_t numIndex;
+	uint32_t numTotal;
+	uint32_t restSec;
+	uint32_t restSecTotal;
+	int32_t preparingPercent;
+	int32_t localCopyPercent;
+	uint8_t reserved[24];
+};
+static_assert(sizeof(BgftTaskProgress) == 88, "unexpected BGFT progress size");
+
 namespace INSTALLER
 {
 	static int FtpCallback(int64_t xfered, void *arg)
@@ -345,14 +367,14 @@ namespace INSTALLER
 	void *CheckBgInstallTaskThread(void *argp)
 	{
 		bool completed = false;
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		BgProgressCheck *bg_check_data = (BgProgressCheck *)argp;
 		int ret;
 
 		while (!completed)
 		{
 			memset(&progress_info, 0, sizeof(progress_info));
-			ret = sceBgftServiceDownloadGetProgress(bg_check_data->task_id, &progress_info);
+			ret = sceBgftServiceDownloadGetProgress(bg_check_data->task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 			if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 			{
 				goto finish;
@@ -443,7 +465,7 @@ namespace INSTALLER
 			is_patch = true;
 		}
 
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		OrbisBgftDownloadParam params;
 		memset(&params, 0, sizeof(params));
 		{
@@ -514,10 +536,9 @@ namespace INSTALLER
 			while (!completed)
 			{
 				memset(&progress_info, 0, sizeof(progress_info));
-				ret = sceBgftServiceDownloadGetProgress(task_id, &progress_info);
+				ret = sceBgftServiceDownloadGetProgress(task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 				if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 					return 0;
-
 				if (progress_info.length > 0)
 				{
 					completed = progress_info.transferred == progress_info.length;
@@ -573,7 +594,7 @@ namespace INSTALLER
 		std::string title = GetLocalPkgTitle(path, &header);
 		std::string display_title = title.length() > 0 ? title : std::string(titleId);
 
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		OrbisBgftDownloadParamEx download_params;
 		memset(&download_params, 0, sizeof(download_params));
 		{
@@ -611,7 +632,7 @@ namespace INSTALLER
 		while (!completed)
 		{
 			memset(&progress_info, 0, sizeof(progress_info));
-			ret = sceBgftServiceDownloadGetProgress(task_id, &progress_info);
+			ret = sceBgftServiceDownloadGetProgress(task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 			if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 				return 0;
 
@@ -655,7 +676,7 @@ namespace INSTALLER
 		std::string title = GetLocalPkgTitle(path, header);
 		std::string display_title = title.length() > 0 ? title : std::string(titleId);
 
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		int prog = 0;
 		OrbisBgftDownloadParamEx download_params;
 		memset(&download_params, 0, sizeof(download_params));
@@ -718,7 +739,7 @@ namespace INSTALLER
 		while (!completed)
 		{
 			memset(&progress_info, 0, sizeof(progress_info));
-			ret = sceBgftServiceDownloadGetProgress(task_id, &progress_info);
+			ret = sceBgftServiceDownloadGetProgress(task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 			if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 				return -3;
 
@@ -960,7 +981,7 @@ namespace INSTALLER
 		std::string full_url = std::string("http://127.0.0.1:") + std::to_string(http_server_port) + "/archive_inst/" + hash;
 		AddArchivePkgInstallData(hash, pkg_data);
 
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		OrbisBgftDownloadParam params;
 		memset(&params, 0, sizeof(params));
 		{
@@ -1035,20 +1056,28 @@ namespace INSTALLER
 
 		if (!bg)
 		{
+			const uint64_t package_total = BE64(header.pkg_size);
+			if (package_total > 0)
+				Activities::ProgressCurrent(0, package_total);
 
 			while (!completed)
 			{
 				memset(&progress_info, 0, sizeof(progress_info));
-				ret = sceBgftServiceDownloadGetProgress(task_id, &progress_info);
+				ret = sceBgftServiceDownloadGetProgress(task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 				if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 				{
 					ret = 0;
 					goto finish;
 				}
-				if (progress_info.length > 0)
+				const uint64_t progress_total =
+					progress_info.length > 0 ? progress_info.length :
+					(progress_info.lengthTotal > 0 ? progress_info.lengthTotal : package_total);
+				const uint64_t progress_done =
+					progress_info.length > 0 ? progress_info.transferred : progress_info.transferredTotal;
+				if (progress_total > 0)
 				{
-					completed = progress_info.transferred == progress_info.length;
-					Activities::ProgressCurrent(progress_info.transferred, progress_info.length);
+					completed = progress_done >= progress_total;
+					Activities::ProgressCurrent(progress_done, progress_total);
 				}
 				sceSystemServicePowerTick();
 			}
@@ -1067,6 +1096,7 @@ namespace INSTALLER
 		ret = 1;
 	finish:
 		pkg_data->stop_write_thread = true;
+		pkg_data->split_file->Close();
 		pthread_join(pkg_data->thread, NULL);
 		delete (pkg_data->split_file);
 		free(pkg_data);
@@ -1173,7 +1203,7 @@ namespace INSTALLER
 		std::string full_url = std::string("http://127.0.0.1:") + std::to_string(http_server_port) + "/split_inst/" + hash;
 		AddSplitPkgInstallData(hash, pkg_data);
 
-		OrbisBgftTaskProgress progress_info;
+		BgftTaskProgress progress_info;
 		OrbisBgftDownloadParam params;
 		memset(&params, 0, sizeof(params));
 		{
@@ -1252,7 +1282,7 @@ namespace INSTALLER
 			while (!completed)
 			{
 				memset(&progress_info, 0, sizeof(progress_info));
-				ret = sceBgftServiceDownloadGetProgress(task_id, &progress_info);
+				ret = sceBgftServiceDownloadGetProgress(task_id, reinterpret_cast<OrbisBgftTaskProgress *>(&progress_info));
 				if (ret || (progress_info.transferred > 0 && progress_info.errorResult != 0))
 				{
 					ret = 0;
