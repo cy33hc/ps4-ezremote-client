@@ -28,37 +28,91 @@ NfsClient::~NfsClient()
 {
 }
 
+static std::string AddNfsV3Version(const std::string &url)
+{
+	if (url.find("version=") != std::string::npos)
+		return std::string();
+
+	std::string result = url;
+	result += (result.find('?') == std::string::npos) ? "?" : "&";
+	result += "version=3";
+	return result;
+}
+
+static std::string AddNfsMountPort(const std::string &url)
+{
+	if (url.find("mountport=") != std::string::npos)
+		return std::string();
+
+	std::string result = url;
+	result += (result.find('?') == std::string::npos) ? "?" : "&";
+	// WinNFSd's fixed mount port. This also avoids requiring portmapper 111.
+	result += "mountport=1058";
+	return result;
+}
+
 int NfsClient::Connect(const std::string &url, const std::string &user, const std::string &pass, bool send_ping)
 {
-	nfs = nfs_init_context();
-	if (nfs == nullptr)
+	auto mount_url = [&](const std::string &mount_url) -> bool
 	{
-		sprintf(response, "%s", lang_strings[STR_FAIL_INIT_NFS_CONTEXT]);
-		return 0;
-	}
+		nfs = nfs_init_context();
+		if (nfs == nullptr)
+		{
+			sprintf(response, "%s", lang_strings[STR_FAIL_INIT_NFS_CONTEXT]);
+			return false;
+		}
 
-	struct nfs_url *nfsurl = nfs_parse_url_full(nfs, url.c_str());
-	if (nfsurl == nullptr)
-	{
-		sprintf(response, "%s", nfs_get_error(nfs));
-		nfs_destroy_context(nfs);
-		return 0;
-	}
+		struct nfs_url *nfsurl = nfs_parse_url_full(nfs, mount_url.c_str());
+		if (nfsurl == nullptr)
+		{
+			sprintf(response, "%s", nfs_get_error(nfs));
+			nfs_destroy_context(nfs);
+			nfs = nullptr;
+			return false;
+		}
 
-	std::string export_path = std::string(nfsurl->path) + nfsurl->file;
-	int ret = nfs_mount(nfs, nfsurl->server, export_path.c_str());
-	if (ret != 0)
-	{
-		sprintf(response, "%s", nfs_get_error(nfs));
+		std::string export_path = std::string(nfsurl->path) + nfsurl->file;
+		int ret = nfs_mount(nfs, nfsurl->server, export_path.c_str());
+		if (ret != 0)
+		{
+			sprintf(response, "%s", nfs_get_error(nfs));
+			nfs_destroy_url(nfsurl);
+			nfs_destroy_context(nfs);
+			nfs = nullptr;
+			return false;
+		}
+
 		nfs_destroy_url(nfsurl);
-		nfs_destroy_context(nfs);
-		nfs = nullptr;
-		return 0;
-	}
-	nfs_destroy_url(nfsurl);
+		connected = true;
+		return true;
+	};
 
-	connected = true;
-	return 1;
+	// WinNFSd and several other servers only support NFSv3. Try v3 first
+	// when the URL does not explicitly select a version; letting libnfs
+	// fall back to v4 on a v3-only server can abort the mount path.
+	std::string v3_url = AddNfsV3Version(url);
+	std::string first_url = v3_url.empty() ? url : v3_url;
+
+	// Last resort for WinNFSd when portmapper/mountd discovery is blocked:
+	// connect straight to its fixed mount port.
+	std::string v3_mount_url = AddNfsMountPort(first_url);
+
+	// WinNFSd occasionally rejects a mount or misses the mountd reply.
+	// Retry with a fresh libnfs context before reporting failure.
+	for (int attempt = 0; attempt < 3; attempt++)
+	{
+		if (mount_url(first_url))
+			return 1;
+
+		if (!v3_mount_url.empty() && mount_url(v3_mount_url))
+			return 1;
+
+		if (attempt + 1 < 3)
+			usleep(200000);
+	}
+
+	connected = false;
+	return 0;
 }
 
 /*
@@ -216,9 +270,12 @@ int NfsClient::Get(const std::string &outputfile, const std::string &ppath, uint
 
 	void *buff = malloc(BUF_SIZE);
 	int count = 0;
+	uint64_t remaining = transfer_total > offset ? transfer_total - offset : 0;
 	ResetTransferredBytes();
-	while (!Activities::Stopped() && (count = nfs_read(nfs, nfsfh, BUF_SIZE, buff)) > 0)
+	while (!Activities::Stopped() && remaining > 0)
 	{
+		size_t to_read = std::min<size_t>(BUF_SIZE, remaining);
+		count = nfs_read(nfs, nfsfh, to_read, buff);
 		if (count < 0)
 		{
 			sprintf(response, "%s", nfs_get_error(nfs));
@@ -227,7 +284,13 @@ int NfsClient::Get(const std::string &outputfile, const std::string &ppath, uint
 			free((void *)buff);
 			return 0;
 		}
+		if (count == 0)
+			break;
+		if ((uint64_t)count > remaining)
+			count = (int)remaining;
+
 		FS::Write(out, buff, count);
+		remaining -= count;
 		AddTransferredBytes(count);
 		Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
 	}
