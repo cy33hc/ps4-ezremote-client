@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <fcntl.h>
 #include <cstring>
 #include <stdio.h>
 #include <ctype.h>
@@ -799,62 +800,55 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 {
 	int l, c;
 	char *dbuf;
-	FILE *local = NULL;
+	int local = -1;
 	ftphandle *nData;
 
 	if (localfile.length() != 0)
 	{
-		char ac[3] = "  ";
+		int flags = 0;
 		if ((type == FtpClient::dir) || (type == FtpClient::dirverbose) || (type == FtpClient::dirmlsd))
 		{
-			ac[0] = 'w';
-			ac[1] = '\0';
+			flags = O_WRONLY | O_CREAT | O_TRUNC;
 		}
 		if (type == FtpClient::fileread)
 		{
-			ac[0] = 'w';
-			ac[1] = '\0';
+			flags = O_WRONLY | O_CREAT | O_TRUNC;
 		}
 		if (type == FtpClient::filewriteappend)
 		{
-			ac[0] = 'r';
-			ac[1] = '\0';
+			flags = O_RDONLY;
 		}
 		if (type == FtpClient::filereadappend)
 		{
-			ac[0] = 'a';
-			ac[1] = '\0';
+			flags = O_WRONLY | O_CREAT | O_APPEND;
 		}
 		if (type == FtpClient::filewrite)
 		{
-			ac[0] = 'r';
-			ac[1] = '\0';
+			flags = O_RDONLY;
 		}
-		if (mode == FtpClient::image)
-			ac[1] = 'b';
 
-		local = fopen(localfile.c_str(), ac);
-		if (local == NULL)
+		local = open(localfile.c_str(), flags, 0666);
+		if (local < 0)
 		{
 			strncpy(nControl->response, strerror(errno), sizeof(nControl->response));
 			return 0;
 		}
 		if (type == FtpClient::filewriteappend)
-			fseek(local, mp_ftphandle->offset, SEEK_SET);
+			lseek(local, (off_t)mp_ftphandle->offset, SEEK_SET);
 	}
-	if (local == NULL)
-		local = ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend)) ? stdin : stdout;
+	if (local < 0)
+		local = ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend)) ? STDIN_FILENO : STDOUT_FILENO;
 	if (!FtpAccess(path, type, mode, nControl, &nData))
 	{
 		if (localfile.length() != 0)
-			fclose(local);
+			close(local);
 		return 0;
 	}
 
 	dbuf = static_cast<char *>(malloc(FTP_CLIENT_BUFSIZ));
 	if ((type == FtpClient::filewrite) || (type == FtpClient::filewriteappend))
 	{
-		while ((l = fread(dbuf, 1, FTP_CLIENT_BUFSIZ, local)) > 0)
+		while ((l = read(local, dbuf, FTP_CLIENT_BUFSIZ)) > 0)
 		{
 			// Cancel closes the data connection instead of finishing the file.
 			if (Activities::Stopped())
@@ -871,16 +865,28 @@ int FtpClient::FtpXfer(const std::string &localfile, const std::string &path, ft
 		{
 			if (Activities::Stopped())
 				break;
-			if (fwrite(dbuf, 1, l, local) <= 0)
+			int written = 0;
+			while (written < l)
 			{
-				break;
+				const auto n = write(local, dbuf + written, l - written);
+				if (n < 0)
+				{
+					if (errno == EINTR)
+						continue;
+					written = -1;
+					break;
+				}
+				if (n == 0)
+					break;
+				written += (int)n;
 			}
+			if (written != l)
+				break;
 		}
 	}
 	free(dbuf);
-	fflush(local);
 	if (localfile.length() != 0)
-		fclose(local);
+		close(local);
 	return FtpClose(nData);
 }
 

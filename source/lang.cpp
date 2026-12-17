@@ -6,6 +6,9 @@
 #include "lang.h"
 #include <map>
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
 
 #define LANG_ASSETS_ROOT WEB_ASSETS_ROOT "/langs"
 
@@ -232,25 +235,38 @@ static bool ReadLanguageFile(const std::string &name, std::string *out)
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
     {
         std::string path = std::string(roots[i]) + name;
-        FILE *fp = fopen(path.c_str(), "rb");
-        if (fp == nullptr)
+        int fp = open(path.c_str(), O_RDONLY);
+        if (fp < 0)
             continue;
-        fseek(fp, 0, SEEK_END);
-        long size = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
+        off_t size = lseek(fp, 0, SEEK_END);
+        lseek(fp, 0, SEEK_SET);
         if (size > 0)
         {
             std::string content;
             content.resize((size_t) size);
-            size_t read = fread(&content[0], 1, content.size(), fp);
-            if (read == content.size())
+            size_t total = 0;
+            while (total < content.size())
+            {
+                ssize_t n = read(fp, &content[0] + total, content.size() - total);
+                if (n > 0)
+                {
+                    total += n;
+                    continue;
+                }
+                if (n == 0)
+                    break;
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            if (total == content.size())
             {
                 *out = content;
-                fclose(fp);
+                close(fp);
                 return true;
             }
         }
-        fclose(fp);
+        close(fp);
     }
     return false;
 }
@@ -483,14 +499,14 @@ namespace Lang
 			}
 			else
 			{
-				FILE *config = fopen(langFile, "r");
-				if (config)
+				int config = open(langFile, O_RDONLY);
+				if (config >= 0)
 				{
 					char chunk[4096];
-					size_t read;
-					while ((read = fread(chunk, 1, sizeof(chunk), config)) > 0)
-						content.append(chunk, read);
-					fclose(config);
+					ssize_t nread;
+					while ((nread = read(config, chunk, sizeof(chunk))) > 0)
+						content.append(chunk, nread);
+					close(config);
 					ParseLanguageContent(content);
 				}
 			}

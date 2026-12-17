@@ -42,6 +42,11 @@ struct RemoteArchiveData
     ssize_t offset;
     uint8_t buf[ARCHIVE_TRANSFER_SIZE];
     RemoteClient *client;
+    // True while the archive feeds an extraction activity. The package-install
+    // path keeps it false: its progress belongs to the BGFT task, and archive
+    // offsets (a different scale, plus seek/skip jumps without transfers)
+    // would pollute the install activity's progress and speed.
+    bool report_progress;
 };
 
 struct ArchiveEntry

@@ -2141,6 +2141,11 @@ function ActivitiesDialog({
                   <span className="shrink-0 font-mono text-[10px] text-mist-500">
                     {Math.min(100, Math.round((item.done / item.total) * 100))}%
                   </span>
+                  {item.speed > 0 ? (
+                    <span className="shrink-0 font-mono text-[10px] text-mist-300">
+                      {(item.speed / 1048576).toFixed(3)} MB/s
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </li>

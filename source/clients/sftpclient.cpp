@@ -277,8 +277,8 @@ int SFTPClient::Get(const std::string &outputfile, const std::string &path, uint
         return 0;
     }
 
-    FILE *out = FS::Create(outputfile);
-    if (out == NULL)
+    int out = FS::Create(outputfile);
+    if (out < 0)
     {
         sprintf(response, "%s", lang_strings[STR_FAILED]);
         return 0;
@@ -438,8 +438,8 @@ int SFTPClient::Put(const std::string &inputfile, const std::string &path, uint6
         return 0;
     }
 
-    FILE *in = FS::OpenRead(inputfile);
-    if (in == NULL)
+    int in = FS::OpenRead(inputfile);
+    if (in < 0)
     {
         sprintf(response, "%s", lang_strings[STR_FAILED]);
         return 0;

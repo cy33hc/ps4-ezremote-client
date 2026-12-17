@@ -38,23 +38,23 @@ int MD5_hash_compare(const std::string &file1, const std::string &file2)
 	char md5_1[33] = {0};
 	char md5_2[33] = {0};
 
-	FILE* f1 = fopen(file1.c_str(), "rb");
-	if (!f1)
+	int f1 = FS::OpenRead(file1);
+	if (f1 < 0)
 	{
 		return true;
 	}
 
-	FILE* f2 = fopen(file2.c_str(), "rb");
-	if (!f2)
+	int f2 = FS::OpenRead(file2);
+	if (f2 < 0)
 	{
-		fclose(f1);
+		FS::Close(f1);
 		return true;
 	}
 
-	size_t ret = fread(md5_1, 1, 32, f1);
-	size_t ret2 = fread(md5_2, 1, 32, f2);
-	fclose(f1);
-	fclose(f2);
+	size_t ret = FS::Read(f1, md5_1, 32);
+	size_t ret2 = FS::Read(f2, md5_2, 32);
+	FS::Close(f1);
+	FS::Close(f2);
 
 	if (ret != 32 || ret2 != 32)
 		return true;
@@ -93,13 +93,13 @@ uint32_t launch_daemon(const std::string &title_id) {
 
 static std::string read_version_file(const std::string &path)
 {
-    FILE *file = fopen(path.c_str(), "rb");
-    if (file == nullptr)
+    int file = FS::OpenRead(path);
+    if (file < 0)
         return std::string();
 
     char buffer[128] = {0};
-    size_t len = fread(buffer, 1, sizeof(buffer) - 1, file);
-    fclose(file);
+    size_t len = FS::Read(file, buffer, sizeof(buffer) - 1);
+    FS::Close(file);
     std::string value(buffer, len);
     while (!value.empty() && (value[value.size() - 1] == '\n' || value[value.size() - 1] == '\r'))
         value.erase(value.size() - 1);

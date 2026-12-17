@@ -2,10 +2,8 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
-#ifdef EZREMOTE_LOADER
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 #include <sys/uio.h>
 #include <orbis/libkernel.h>
 #include <libjbc.h>
@@ -92,12 +90,12 @@ static int is_jailbroken()
     unlink("/user/.jailbreak");
     return 1;
 #else
-    FILE *s_FilePointer = fopen("/user/.jailbreak", "w");
+    int s_FilePointer = open("/user/.jailbreak", O_WRONLY | O_CREAT | O_TRUNC, 0666);
 
-    if (!s_FilePointer)
+    if (s_FilePointer < 0)
         return 0;
 
-    fclose(s_FilePointer);
+    close(s_FilePointer);
     remove("/user/.jailbreak");
     return 1;
 #endif

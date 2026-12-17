@@ -7,24 +7,33 @@
 #include "lang.h"
 #include "util.h"
 
-namespace
-{
-    std::atomic<bool> shutdown_requested{false};
-
-
-}
-
 extern int overwrite_type;
 
 namespace
 {
-    std::mutex activity_mutex;
-    std::vector<Activity> activity_list;
-    uint64_t activity_next_id = 1;
-
     // Finished entries are kept so both UIs can show a short history, but the
     // list must not grow forever.
     const size_t ACTIVITY_MAX_ENTRIES = 50;
+
+    // Speed estimation window: BGFT and file copy advance the counter in
+    // large jumps, so the raw delta of a single call is a meaningless burst
+    // rate. The window only closes after at least this much time, making
+    // every update a true window average.
+    const uint64_t SPEED_MIN_WINDOW = 100000; // usec
+    // EMA time constant for the window rates.
+    const double SPEED_TAU = 1000000.0; // usec
+
+    std::atomic<bool> shutdown_requested{false};
+
+    // Activity owned by the calling thread, set by Guard. The initializers
+    // must stay constant: the PS4 SELF builder cannot resolve C++ TLS init
+    // symbols, so nothing here may need dynamic TLS initialization.
+    thread_local uint64_t tls_activity_current_id = 0;
+    thread_local int tls_activity_overwrite_type = -1;
+
+    std::mutex activity_mutex;
+    std::vector<Activity> activity_list;
+    uint64_t activity_next_id = 1;
 
     Activity *Find(uint64_t id)
     {
@@ -35,10 +44,43 @@ namespace
         }
         return nullptr;
     }
-}
 
-static thread_local uint64_t tls_activity_current_id = 0;
-static thread_local int tls_activity_overwrite_type = -1;
+    // Caller holds activity_mutex. Stores the new counters and folds the
+    // sample into a smoothed speed estimate, so both UIs can show a rate
+    // without keeping their own history.
+    void ApplyProgress(Activity *activity, uint64_t done, uint64_t total)
+    {
+        const uint64_t now = Util::GetTick();
+        activity->done = done;
+        activity->total = total;
+
+        if (activity->last_progress_tick == 0)
+        {
+            activity->last_progress_tick = now;
+            activity->last_progress_done = done;
+            return;
+        }
+
+        const uint64_t elapsed = now - activity->last_progress_tick;
+        // Window not closed yet; keep accumulating into it.
+        if (elapsed < SPEED_MIN_WINDOW)
+            return;
+
+        // A backwards counter means the worker moved to the next item;
+        // re-anchor the window instead of guessing a rate.
+        if (done >= activity->last_progress_done)
+        {
+            const double instant =
+                (double) (done - activity->last_progress_done) * 1000000.0 / (double) elapsed;
+            const double alpha = (double) elapsed / (SPEED_TAU + (double) elapsed);
+            activity->speed = activity->speed == 0 ?
+                (uint64_t) instant :
+                (uint64_t) (activity->speed * (1.0 - alpha) + instant * alpha);
+        }
+        activity->last_progress_tick = now;
+        activity->last_progress_done = done;
+    }
+}
 
 namespace Activities
 {
@@ -91,6 +133,9 @@ namespace Activities
         activity.items_total = 0;
         activity.origin = origin;
         activity.scope = scope;
+        activity.speed = 0;
+        activity.last_progress_tick = 0;
+        activity.last_progress_done = 0;
         activity_list.push_back(activity);
 
         while (activity_list.size() > ACTIVITY_MAX_ENTRIES)
@@ -112,10 +157,7 @@ namespace Activities
         std::lock_guard<std::mutex> lock(activity_mutex);
         Activity *activity = Find(id);
         if (activity != nullptr && activity->state == ACTIVITY_RUNNING)
-        {
-            activity->done = done;
-            activity->total = total;
-        }
+            ApplyProgress(activity, done, total);
     }
 
     void ItemCurrent(const std::string &item)
@@ -158,8 +200,7 @@ namespace Activities
         {
             if (activity_list[i].state == ACTIVITY_RUNNING)
             {
-                activity_list[i].done = done;
-                activity_list[i].total = total;
+                ApplyProgress(&activity_list[i], done, total);
                 return;
             }
         }

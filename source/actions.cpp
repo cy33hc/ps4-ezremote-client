@@ -1503,8 +1503,8 @@ namespace Actions
         }
         tmp_client.Quit();
 
-        FILE *in = FS::OpenRead(filename);
-        if (in == NULL)
+        int in = FS::OpenRead(filename);
+        if (in < 0)
         {
             sprintf(status_message, "%s - Error opening temp pkg file - %s", lang_strings[STR_FAILED], filename);
             Windows::SetModalMode(false);
@@ -2297,7 +2297,7 @@ namespace Actions
             temp_file = new_file + "." + std::to_string(i);
             i++;
         }
-        FILE* f = FS::Create(temp_file);
+        int f = FS::Create(temp_file);
         FS::Close(f);
         RefreshLocalFiles(false);
         sprintf(local_file_to_select, "%s", temp_file.c_str());
@@ -2319,7 +2319,7 @@ namespace Actions
         OrbisTick tick;
         sceRtcGetCurrentTick(&tick);
         std::string local_tmp = std::string(DATA_PATH) + "/" + std::to_string(tick.mytick);
-        FILE *f = FS::Create(local_tmp);
+        int f = FS::Create(local_tmp);
         FS::Close(f);
         RemotePool::CurrentClient()->Put(local_tmp, temp_file);
         FS::Rm(local_tmp);

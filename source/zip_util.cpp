@@ -88,8 +88,8 @@ namespace ZipUtil
             return res;
 
         // Open file to add
-        FILE *fd = FS::OpenRead(path);
-        if (fd == NULL)
+        int fd = FS::OpenRead(path);
+        if (fd < 0)
         {
             zipCloseFileInZip(zf);
             return 0;
@@ -504,7 +504,7 @@ namespace ZipUtil
         return password;
     }
 
-    static RemoteArchiveData *OpenRemoteArchive(const std::string &file, RemoteClient *client)
+    static RemoteArchiveData *OpenRemoteArchive(const std::string &file, RemoteClient *client, bool report_progress)
     {
         RemoteArchiveData *data;
 
@@ -519,6 +519,7 @@ namespace ZipUtil
         data->path = file;
         data->size = 0;
         data->offset = 0;
+        data->report_progress = report_progress;
 
         uint64_t remote_size = 0;
         client->Size(file, &remote_size);
@@ -553,8 +554,13 @@ namespace ZipUtil
             return -1;
         data->offset = data->offset + to_read;
 
-        // Archive-level progress: bytes consumed of the whole archive.
-        Activities::ProgressCurrent(data->offset, data->size);
+        // Archive-level progress: bytes consumed of the whole archive. Only
+        // for extraction; the package-install path tracks the BGFT task
+        // instead, and these offsets are a different scale (seeks and skips
+        // move them without transferring data), so reporting them there
+        // would corrupt its progress and speed.
+        if (data->report_progress)
+            Activities::ProgressCurrent(data->offset, data->size);
 
         return to_read;
     }
@@ -636,7 +642,7 @@ namespace ZipUtil
         }
         else
         {
-            client_data = OpenRemoteArchive(file.path, client);
+            client_data = OpenRemoteArchive(file.path, client, true);
             if (client_data == nullptr)
             {
                 sprintf(status_message, "%s", "archive_read_open_filename failed");
@@ -745,7 +751,7 @@ namespace ZipUtil
         }
         else
         {
-            client_data = OpenRemoteArchive(zip_file, client);
+            client_data = OpenRemoteArchive(zip_file, client, false);
             if (client_data == nullptr)
             {
                 sprintf(status_message, "%s", "archive_read_open_filename failed");

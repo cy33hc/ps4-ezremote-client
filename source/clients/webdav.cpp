@@ -198,7 +198,7 @@ int WebDAVClient::Put(const std::string &inputfile, const std::string &path, uin
     SetTotalBytes(bytes_remaining);
     ResetTransferredBytes();
 
-    FILE *in = FS::OpenRead(inputfile);
+    int in = FS::OpenRead(inputfile);
 
     if (auto res = client->Put(GetFullPath(path), [&](size_t offset, DataSink &sink)
                                {

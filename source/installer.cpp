@@ -213,7 +213,7 @@ namespace INSTALLER
 		uint64_t entry_table_size = entry_count * sizeof(pkg_table_entry);
 		void *entry_table_data = malloc(entry_table_size);
 
-		FILE *fd = FS::OpenRead(path);
+		int fd = FS::OpenRead(path);
 		FS::Seek(fd, entry_table_offset);
 		FS::Read(fd, entry_table_data, entry_table_size);
 
@@ -768,7 +768,7 @@ namespace INSTALLER
 		uint64_t entry_table_size = entry_count * sizeof(pkg_table_entry);
 		void *entry_table_data = malloc(entry_table_size);
 
-		FILE *fd = FS::OpenRead(path);
+		int fd = FS::OpenRead(path);
 		FS::Seek(fd, entry_table_offset);
 		FS::Read(fd, entry_table_data, entry_table_size);
 
@@ -806,7 +806,7 @@ namespace INSTALLER
 		if (param_sfo_offset > 0 && param_sfo_size > 0)
 		{
 			param_sfo_data = malloc(param_sfo_size);
-			FILE *out = FS::Create(sfo_path);
+			int out = FS::Create(sfo_path);
 			FS::Seek(fd, param_sfo_offset);
 			FS::Read(fd, param_sfo_data, param_sfo_size);
 			FS::Write(out, param_sfo_data, param_sfo_size);
@@ -817,7 +817,7 @@ namespace INSTALLER
 		if (icon0_png_offset > 0 && icon0_png_size > 0)
 		{
 			icon0_png_data = malloc(icon0_png_size);
-			FILE *out = FS::Create(icon_path);
+			int out = FS::Create(icon_path);
 			FS::Seek(fd, icon0_png_offset);
 			FS::Read(fd, icon0_png_data, icon0_png_size);
 			FS::Write(out, icon0_png_data, icon0_png_size);
@@ -887,7 +887,7 @@ namespace INSTALLER
 		if (param_sfo_offset > 0 && param_sfo_size > 0)
 		{
 			param_sfo_data = malloc(param_sfo_size);
-			FILE *out = FS::Create(sfo_path);
+			int out = FS::Create(sfo_path);
 			if (!client->GetRange(path, param_sfo_data, param_sfo_size, param_sfo_offset))
 			{
 				FS::Close(out);
@@ -901,7 +901,7 @@ namespace INSTALLER
 		if (icon0_png_offset > 0 && icon0_png_size > 0)
 		{
 			icon0_png_data = malloc(icon0_png_size);
-			FILE *out = FS::Create(icon_path);
+			int out = FS::Create(icon_path);
 			if (!client->GetRange(path, icon0_png_data, icon0_png_size, icon0_png_offset))
 			{
 				FS::Close(out);

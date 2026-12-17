@@ -448,6 +448,8 @@ export interface Activity {
   item: string;
   done: number;
   total: number;
+  /** Smoothed transfer rate in bytes/sec; 0 until the first samples arrive. */
+  speed: number;
   elapsed: number;
   /** "Native" or "Web" */
   /** ACTIVITY_NATIVE = 0, ACTIVITY_WEB = 1. */

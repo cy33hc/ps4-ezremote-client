@@ -8,6 +8,9 @@
 #include <orbis/SystemService.h>
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
 #include <vector>
 
 namespace Fonts
@@ -27,25 +30,38 @@ namespace Fonts
         if (!cache.data.empty())
             return true;
 
-        FILE *fp = fopen(path, "rb");
-        if (fp == nullptr)
+        int fp = open(path, O_RDONLY);
+        if (fp < 0)
         {
             return false;
         }
 
-        fseek(fp, 0, SEEK_END);
-        long size = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
+        off_t size = lseek(fp, 0, SEEK_END);
+        lseek(fp, 0, SEEK_SET);
         if (size <= 0)
         {
-            fclose(fp);
+            close(fp);
             return false;
         }
 
         cache.data.resize((size_t) size);
-        size_t read = fread(cache.data.data(), 1, cache.data.size(), fp);
-        fclose(fp);
-        if (read != cache.data.size())
+        size_t total = 0;
+        while (total < cache.data.size())
+        {
+            ssize_t n = read(fp, cache.data.data() + total, cache.data.size() - total);
+            if (n > 0)
+            {
+                total += n;
+                continue;
+            }
+            if (n == 0)
+                break;
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        close(fp);
+        if (total != cache.data.size())
         {
             cache.data.clear();
             return false;

@@ -20,7 +20,7 @@ typedef struct
 {
     std::string block_file;
     size_t size;
-    FILE* fd;
+    int fd;
     bool is_last;
     FileBlockStatus status;
 } FileBlock;

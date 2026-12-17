@@ -61,13 +61,18 @@ struct Activity
     uint64_t finished; // when it ended, 0 while running
     int origin;
     int scope;
+    // Smoothed transfer rate in bytes/sec, 0 until two progress samples exist.
+    uint64_t speed;
+    // Progress sampling behind speed; internal to the tracker.
+    uint64_t last_progress_tick;
+    uint64_t last_progress_done;
 };
 
 namespace Activities
 {
     // Id of the activity owned by the calling thread, set by Guard. Stored in
-    // a pthread key rather than thread_local: the PS4 SELF builder cannot
-    // resolve C++ TLS init symbols.
+    // a constant-initialized thread_local: the PS4 SELF builder cannot resolve
+    // C++ TLS init symbols, so these must never need dynamic TLS init.
     uint64_t CurrentId();
     void SetCurrentId(uint64_t id);
     int CurrentOverwriteType();

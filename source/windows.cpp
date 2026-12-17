@@ -2221,6 +2221,13 @@ namespace Windows
                     {
                         float fraction = item.done * 1.0f / (float) item.total;
                         ImGui::ProgressBar(fraction, ImVec2(-1, 6), "");
+                        // Transfer rate under the bar, 3 decimals in MB/s.
+                        if (item.speed > 0)
+                        {
+                            ImGui::SetWindowFontScale(0.75f);
+                            ImGui::TextDisabled("%.3f MB/s", item.speed / 1048576.0);
+                            ImGui::SetWindowFontScale(1.0f);
+                        }
                     }
 
                     ImGui::NextColumn();
