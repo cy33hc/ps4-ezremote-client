@@ -6,6 +6,7 @@ import type { DirEntry } from "./api/client";
 import { EditorDialog } from "./components/EditorDialog";
 import { FileTable } from "./components/FileTable";
 import type { Sort, SortKey } from "./components/FileTable";
+import { DownloadsDialog } from "./components/DownloadsDialog";
 import { Icon } from "./components/Icon";
 import type { IconName } from "./components/Icon";
 import { ImageViewer } from "./components/ImageViewer";
@@ -15,6 +16,23 @@ import { PropertiesDialog } from "./components/PropertiesDialog";
 import { ServersDialog } from "./components/ServersDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { cachedLanguage, getLanguage, loadLanguage, observeTranslations, t, tp } from "./i18n";
+import {
+  cancelDownload,
+  clearFinishedDownloads,
+  configureDownloads,
+  loadResumableDownloads,
+  removeDownload,
+  removePersistedDownload,
+  resumeDownload,
+  resumePersistedDownload,
+  startDownload,
+  subscribeDownloads,
+  snapshotDownloads,
+  resumableDownloads,
+  supportsDirectWrite,
+  MEMORY_DOWNLOAD_CAP,
+} from "./lib/downloads";
+import type { DownloadTask, DownloadState, PersistedDownload } from "./lib/downloads";
 import { Toasts } from "./components/Toasts";
 import type { Toast, ToastTone } from "./components/Toasts";
 import { breadcrumbs, formatSize, isArchive, isPackage, joinPath } from "./lib/format";
@@ -23,6 +41,8 @@ const DEFAULT_PATH = "/";
 const LAST_PATH_KEY = "ezrc:lastPath";
 const TEXT_FILE = /\.(txt|log|ini|json|xml|html|conf|config|md|js|css|yml|yaml)$/i;
 const IMAGE_FILE = /\.(bmp|jpg|jpeg|png|webp)$/i;
+/** Chunk size for browser -> console uploads; the console appends chunk by chunk. */
+const UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024;
 
 type Pane = "local" | "remote";
 
@@ -97,6 +117,11 @@ export default function App() {
   const [remoteClipboard, setRemoteClipboard] = useState<{ mode: "copy" | "cut"; items: string[] } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [bgOpen, setBgOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [dlTasks, setDlTasks] = useState<DownloadTask[]>([]);
+  const [dlResumable, setDlResumable] = useState<PersistedDownload[]>([]);
+  // Last seen state per download, so completion/failure toasts fire once.
+  const dlStateRef = useRef<Map<string, DownloadState>>(new Map());
   const [activityList, setActivityList] = useState<api.Activity[]>([]);
   const [showActivityDialog, setShowActivityDialog] = useState(true);
   const [, refreshTranslations] = useReducer((value: number) => value + 1, 0);
@@ -105,6 +130,8 @@ export default function App() {
     try {
       const loaded = await api.getSettings();
       setShowActivityDialog(loaded.showActivityDialog);
+      // The same retry budget drives browser-side uploads and downloads.
+      configureDownloads({ retries: loaded.transferRetries });
       loadLanguage(loaded.language);
       // Translations are module state; re-render the tree once they are in.
       refreshTranslations();
@@ -268,6 +295,32 @@ export default function App() {
     window.addEventListener("ezremote:unauthorized", onUnauthorized);
     return () => window.removeEventListener("ezremote:unauthorized", onUnauthorized);
   }, []);
+
+  // Browser-side downloads live in this page: mirror the manager's state and
+  // announce completions and failures once each.
+  useEffect(() => {
+    const sync = () => {
+      const next = snapshotDownloads();
+      setDlTasks(next);
+      setDlResumable(resumableDownloads());
+
+      const seen = dlStateRef.current;
+      for (const task of next) {
+        const previous = seen.get(task.id);
+        seen.set(task.id, task.state);
+        if (previous === undefined || previous === task.state) continue;
+        if (task.state === "done") notify(tp("Downloaded {name}", { name: task.filename }), "success");
+        else if (task.state === "failed") notify(task.error || `Download failed: ${task.filename}`, "error");
+      }
+      for (const id of Array.from(seen.keys())) {
+        if (!next.some((task) => task.id === id)) seen.delete(id);
+      }
+    };
+    sync();
+    const unsubscribe = subscribeDownloads(sync);
+    void loadResumableDownloads();
+    return unsubscribe;
+  }, [notify]);
 
   // Background downloads live in the ezRemote server; poll while the panel is
   // open, and slowly otherwise so the header badge stays current.
@@ -520,7 +573,17 @@ export default function App() {
       return;
     }
     if (localSelected.length === 1) {
-      api.triggerDownload(api.downloadFileUrl(joinPath(path, localSelected[0].name)));
+      const entry = localSelected[0];
+      const url = api.downloadFileUrl(joinPath(path, entry.name));
+      const size = Number(entry.size || 0);
+      if (!supportsDirectWrite() && size > MEMORY_DOWNLOAD_CAP) {
+        // Too large to buffer in this browser: the browser's own download
+        // manager takes over, without resume support.
+        api.triggerDownload(url);
+        notify("Large file — using the browser's download manager", "info");
+        return;
+      }
+      startDownload(url, entry.name, size);
       return;
     }
     api.triggerDownload(api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), "ezremote-client.zip"));
@@ -771,46 +834,112 @@ export default function App() {
   };
 
   const uploadFiles = async (files: FileList) => {
-    const chunkSize = 4 * 1024 * 1024;
-    let failed = false;
-    let cancelledUpload = false;
+    let retries = 2;
+    try {
+      const settings = await api.getSettings();
+      retries = settings.transferRetries;
+    } catch {
+      // Keep the default retry count.
+    }
+
     for (const file of Array.from(files)) {
       setBusy(`Uploading ${file.name}…`);
       try {
-        const chunks = Math.max(1, Math.ceil(file.size / chunkSize));
-        let cancelled = false;
-        for (let index = 0; index < chunks; index += 1) {
-          const start = index * chunkSize;
-          const form = new FormData();
-          form.append("destination", path);
-          form.append("_chunkSize", String(chunkSize));
-          form.append("_chunkNumber", String(index));
-          form.append("_totalSize", String(file.size));
-          form.append("file", file.slice(start, Math.min(start + chunkSize, file.size)), file.name);
-          const response = await fetch("/__local__/upload", { method: "POST", body: form });
-          if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+        // Upload as "<name>.part" and rename once every byte arrived, the
+        // same way resumable transfers work on the console. An interrupted
+        // upload leaves the partial file behind and the next one continues
+        // from it instead of starting over.
+        const partName = `${file.name}.part`;
+        let existing = 0;
+        try {
+          existing = await api.uploadResumeSize(path, partName);
+        } catch {
+          existing = 0;
+        }
 
-          // The console drops the chunk once the activity is cancelled, so stop
-          // sending the rest of this file (and the ones after it).
-          const body = (await response.json().catch(() => null)) as { cancelled?: boolean } | null;
-          if (body?.cancelled) {
+        const chunkCount = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_SIZE));
+        let index = 0;
+        if (existing > 0 && existing < file.size) {
+          // Continue at the first chunk the console has not fully received;
+          // the console trims any partial tail back to the chunk boundary.
+          index = Math.floor(existing / UPLOAD_CHUNK_SIZE);
+        } else if (existing > 0 && existing === file.size && file.size > 0) {
+          // A previous run finished the chunks but never reached the rename.
+          index = chunkCount;
+        }
+
+        type ChunkResult = "ok" | "cancelled" | "restart";
+        const sendChunk = async (chunkIndex: number): Promise<ChunkResult> => {
+          let attempt = 0;
+          for (;;) {
+            try {
+              const form = new FormData();
+              form.append("destination", path);
+              form.append("_chunkSize", String(UPLOAD_CHUNK_SIZE));
+              form.append("_chunkNumber", String(chunkIndex));
+              form.append("_totalSize", String(file.size));
+              form.append(
+                "file",
+                file.slice(chunkIndex * UPLOAD_CHUNK_SIZE, Math.min((chunkIndex + 1) * UPLOAD_CHUNK_SIZE, file.size)),
+                partName,
+              );
+              const response = await fetch("/__local__/upload", { method: "POST", body: form });
+              if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+
+              // The console drops the chunk once the activity is cancelled, so
+              // stop sending the rest of this file (and the ones after it).
+              const body = (await response.json().catch(() => null)) as {
+                cancelled?: boolean;
+                restart?: boolean;
+                result?: { success?: boolean; error?: string | null };
+              } | null;
+              if (body?.cancelled) return "cancelled";
+              if (body?.restart) return "restart";
+              if (body?.result && body.result.success === false) {
+                throw new Error(body.result.error || "Upload failed");
+              }
+              return "ok";
+            } catch (error) {
+              if (attempt >= retries) throw error;
+              attempt += 1;
+              setBusy(`Uploading ${file.name}… (retry ${attempt}/${retries})`);
+              await new Promise((resolve) => setTimeout(resolve, Math.min(500 * attempt, 4000)));
+            }
+          }
+        };
+
+        let cancelled = false;
+        let restarted = false;
+        while (index < chunkCount) {
+          const result = await sendChunk(index);
+          if (result === "cancelled") {
             cancelled = true;
             break;
           }
+          if (result === "restart") {
+            // The console lost part of the file; start this file over once.
+            if (restarted) throw new Error("Upload could not be restarted");
+            restarted = true;
+            index = 0;
+            continue;
+          }
+          index += 1;
         }
-        if (cancelled) {
-          cancelledUpload = true;
-          break;
-        }
+
+        if (cancelled) break;
+
+        // The console holds every byte as "<name>.part"; move it onto the
+        // final name. POSIX rename replaces an existing file, like the old
+        // direct upload did.
+        await api.rename(joinPath(path, partName), joinPath(path, file.name));
         notify(tp("Uploaded {name}", { name: file.name }), "success");
       } catch (error) {
-        failed = true;
         notify(error instanceof Error ? error.message : "Upload failed", "error");
       } finally {
         setBusy(null);
       }
     }
-    if (!failed || cancelledUpload) refresh();
+    refresh();
   };
 
   /* ---------- remote actions ---------- */
@@ -1361,6 +1490,13 @@ export default function App() {
               badge={activeBg}
               busy={bgList.some((item) => item.state === 1 || item.state === 2)}
             />
+            <HeaderButton
+              icon="download"
+              label="Browser downloads"
+              onClick={() => setDownloadsOpen(true)}
+              badge={dlTasks.filter((item) => item.state === "running").length}
+              busy={dlTasks.some((item) => item.state === "running")}
+            />
             <HeaderButton icon="settings" label="Settings" onClick={() => setSettingsOpen(true)} />
             <HeaderButton
               icon="logout"
@@ -1706,6 +1842,26 @@ export default function App() {
               }
             })()
           }
+        />
+      ) : null}
+      {downloadsOpen ? (
+        <DownloadsDialog
+          tasks={dlTasks}
+          resumable={dlResumable}
+          onClose={() => setDownloadsOpen(false)}
+          onCancel={(id) => cancelDownload(id)}
+          onResume={(id) => {
+            // Live tasks resume in place; stored ones need their file handle.
+            if (resumeDownload(id)) return;
+            void resumePersistedDownload(id).catch((error: unknown) => {
+              notify(error instanceof Error ? error.message : "Could not resume the download", "error");
+            });
+          }}
+          onRemoveTask={(id) => removeDownload(id)}
+          onRemovePersisted={(id) => {
+            void removePersistedDownload(id);
+          }}
+          onClearFinished={() => clearFinishedDownloads()}
         />
       ) : null}
       {conflict ? (

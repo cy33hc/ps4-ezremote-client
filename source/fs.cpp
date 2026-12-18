@@ -125,6 +125,17 @@ namespace FS
         return fd;
     }
 
+    bool Truncate(const std::string &path, int64_t size)
+    {
+        int fd = open(path.c_str(), O_WRONLY, 0666);
+        if (fd < 0)
+            return false;
+
+        bool ok = (ftruncate(fd, (off_t)size) == 0);
+        close(fd);
+        return ok;
+    }
+
     int64_t Seek(int f, uint64_t offset)
     {
         auto const pos = lseek(f, (off_t)offset, SEEK_SET);

@@ -160,6 +160,17 @@ export async function downloadFromUrl(options: DownloadUrlOptions): Promise<void
   await request("/__local__/download_url", options);
 }
 
+/**
+ * Bytes the console already holds for a chunked-upload target, so an
+ * interrupted upload can continue instead of starting over. 0 when there is
+ * no partial file.
+ */
+export async function uploadResumeSize(destination: string, filename: string): Promise<number> {
+  const query = `destination=${encodeURIComponent(destination)}&filename=${encodeURIComponent(filename)}`;
+  const data = await request<{ size?: number }>(`/__local__/uploadResumeSize?${query}`);
+  return typeof data.size === "number" && data.size > 0 ? data.size : 0;
+}
+
 export interface ServerProfile {
   name: string;
   server: string;

@@ -107,8 +107,8 @@
 #define DEFAULT_TRANSFER_RETRIES 3
 // Large downloads split into 1 MiB chunks fetched by this many connections;
 // the default matches the switch port.
-#define DEFAULT_PARALLEL_DOWNLOAD_THREADS 2
-#define MAX_PARALLEL_DOWNLOAD_THREADS 6
+#define DEFAULT_PARALLEL_DOWNLOAD_THREADS 1
+#define MAX_PARALLEL_DOWNLOAD_THREADS 10
 
 #define CONFIG_ENABLE_BG_DOWNLOAD "enable_background_download"
 #define CONFIG_SHOW_ACTIVITY_DIALOG "show_activity_dialog"

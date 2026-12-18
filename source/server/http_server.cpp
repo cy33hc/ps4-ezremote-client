@@ -714,7 +714,8 @@ namespace HttpServer
     }
 
     static bool CopyLocalToRemote(RemoteClient *client, const CopyJob *job, const std::string &src,
-                                  const std::string &dest, uint64_t *loaded, std::string *failed)
+                                  const std::string &dest, uint64_t *loaded, std::string *failed,
+                                  const RemoteSettings *site_cfg)
     {
         if (job->skip.find(dest) != job->skip.end())
             return true;
@@ -742,7 +743,7 @@ namespace HttpServer
                     return false;
 
                 std::string target = dest + "/" + entries[i].name;
-                if (!CopyLocalToRemote(client, job, entries[i].path, target, loaded, failed))
+                if (!CopyLocalToRemote(client, job, entries[i].path, target, loaded, failed, site_cfg))
                     ok = false;
             }
             return ok;
@@ -754,6 +755,37 @@ namespace HttpServer
 
         Activities::ItemCurrent(src);
         UpdateTransfer(job->id, *loaded, job->total, CopyItemName(src));
+
+        int64_t local_size = FS::GetSize(src);
+        if (local_size > (int64_t) resume_file_size && local_size > 0 &&
+            client->SupportsResumeUpload(dest))
+        {
+            // Same resumable upload the native UI uses: the file lands as
+            // "<dest>.part" on the server, resumes from that partial file when
+            // an earlier attempt was interrupted, and is renamed into place
+            // once every byte arrived.
+            client->SetTotalBytes((uint64_t) local_size);
+            client->ResetTransferredBytes();
+            SetTransferLive(job->id, client, *loaded, true);
+            int ret = Actions::UploadFileResumable(src.c_str(), dest.c_str(), (uint64_t) local_size, site_cfg);
+            SetTransferLive(job->id, nullptr, *loaded, false);
+
+            if (ret == 1)
+            {
+                *loaded += (uint64_t) local_size;
+                UpdateTransfer(job->id, *loaded, job->total, "");
+                return true;
+            }
+
+            // Some clients report success after an aborted upload, so the
+            // cancel flag decides before the result is looked at.
+            if (Activities::Stopped())
+                return false;
+
+            *failed += src + ",";
+            return false;
+        }
+
         SetTransferLive(job->id, client, *loaded, true);
         int put_result = client->Put(src, dest);
         SetTransferLive(job->id, nullptr, *loaded, false);
@@ -769,9 +801,8 @@ namespace HttpServer
             return false;
         }
 
-        int64_t size = FS::GetSize(src);
-        if (size > 0)
-            *loaded += (uint64_t) size;
+        if (local_size > 0)
+            *loaded += (uint64_t) local_size;
         UpdateTransfer(job->id, *loaded, job->total, CopyItemName(src));
         return true;
     }
@@ -818,7 +849,8 @@ namespace HttpServer
     }
 
     static bool CopyRemoteToLocal(RemoteClient *client, const CopyJob *job, const std::string &src,
-                                  const std::string &dest, bool is_dir, uint64_t *loaded, std::string *failed)
+                                  const std::string &dest, bool is_dir, uint64_t *loaded, std::string *failed,
+                                  const RemoteSettings *site_cfg)
     {
         if (job->skip.find(dest) != job->skip.end())
             return true;
@@ -840,7 +872,7 @@ namespace HttpServer
                     return false;
 
                 std::string target = dest + "/" + entries[i].name;
-                if (!CopyRemoteToLocal(client, job, entries[i].path, target, entries[i].isDir, loaded, failed))
+                if (!CopyRemoteToLocal(client, job, entries[i].path, target, entries[i].isDir, loaded, failed, site_cfg))
                     ok = false;
             }
             return ok;
@@ -863,6 +895,52 @@ namespace HttpServer
 
         Activities::ItemCurrent(src);
         UpdateTransfer(job->id, *loaded, job->total, CopyItemName(src));
+
+        // Large files reuse the native resumable/parallel machinery: the file
+        // lands as "<dest>.part" and resumes from that partial file when an
+        // earlier attempt was interrupted, exactly like a native download.
+        if (size > (uint64_t) resume_file_size && size > 0 && client->SupportsRange(src))
+        {
+            int ret;
+            if (site_cfg->parallel_download_threads > 1 && !Actions::ParallelDownloadBusy())
+            {
+                // The workers hold their own pooled connections, so the live
+                // transfer counters of this client stay untouched.
+                ret = Actions::DownloadFileParallel(src.c_str(), dest.c_str(), size, site_cfg);
+                if (ret == -1)
+                {
+                    // Another parallel download claimed the machinery in the
+                    // meantime; the single-stream path resumes just as well.
+                    SetTransferLive(job->id, client, *loaded, true);
+                    ret = Actions::DownloadFileResumable(src.c_str(), dest.c_str(), size, site_cfg);
+                    SetTransferLive(job->id, nullptr, *loaded, false);
+                }
+            }
+            else
+            {
+                // BaseClient::Get keeps the client's byte counters current
+                // while it streams, which the transfer poll reads live.
+                SetTransferLive(job->id, client, *loaded, true);
+                ret = Actions::DownloadFileResumable(src.c_str(), dest.c_str(), size, site_cfg);
+                SetTransferLive(job->id, nullptr, *loaded, false);
+            }
+
+            if (ret == 1)
+            {
+                *loaded += size;
+                UpdateTransfer(job->id, *loaded, job->total, "");
+                return true;
+            }
+
+            // Cancelled: the .part file stays for the next attempt, the same
+            // way the native UI leaves it.
+            if (Activities::Stopped())
+                return false;
+
+            *failed += src + ",";
+            return false;
+        }
+
         int out = FS::Create(dest);
         if (out < 0)
         {
@@ -943,6 +1021,11 @@ namespace HttpServer
             }
             client = held.get();
 
+            // The reusable transfer helpers read RemotePool::CurrentClient()
+            // and report into the calling thread's activity, so point this
+            // thread at the job's connection for the whole copy.
+            RemotePool::SetThreadClient(client);
+
             for (size_t i = 0; i < job->items.size(); i++)
             {
                 const CopyItem &item = job->items[i];
@@ -985,11 +1068,13 @@ namespace HttpServer
                 target += CopyItemName(item.path);
 
                 if (job->to_remote)
-                    CopyLocalToRemote(client, job, item.path, target, &loaded, &failed_items);
+                    CopyLocalToRemote(client, job, item.path, target, &loaded, &failed_items, &setting->second);
                 else
-                    CopyRemoteToLocal(client, job, item.path, target, item.is_dir, &loaded, &failed_items);
+                    CopyRemoteToLocal(client, job, item.path, target, item.is_dir, &loaded, &failed_items, &setting->second);
             }
         }
+
+        RemotePool::SetThreadClient(nullptr);
 
         if (Activities::Stopped())
         {
@@ -3654,6 +3739,9 @@ namespace HttpServer
                 size_t slash = path.find_last_of('/');
                 std::string name = (slash == std::string::npos) ? path : path.substr(slash + 1);
                 res.set_header("Content-Disposition", "attachment; filename=\"" + name + "\"");
+                // Client::GetRange seeks per request, so the page can resume an
+                // interrupted download with a Range request.
+                res.set_header("Accept-Ranges", "bytes");
                 res.set_content_provider(size, "application/octet-stream",
                     [held, path](size_t offset, size_t length, DataSink &sink) {
                         return held->GetRange(path, sink, length, offset) == 1;
@@ -4115,6 +4203,8 @@ namespace HttpServer
             int out = -1;
             std::string new_file;
             bool cancel_upload = false;
+            bool restart_upload = false;
+            bool create_failed = false;
             content_reader(
                 [&](const MultipartFormData &item)
                 {
@@ -4128,9 +4218,44 @@ namespace HttpServer
                         }
 
                         if (chunk_number == 0)
+                        {
                             out = FS::Create(new_file);
+                            if (out < 0)
+                                create_failed = true;
+                        }
                         else if (chunk_number > 0)
-                            out = FS::Append(new_file);
+                        {
+                            // A previous attempt may have been cut off mid-chunk,
+                            // leaving a partial tail past this chunk's start. Trim
+                            // the file back to the chunk boundary so the bytes that
+                            // follow land exactly where they belong; when the file
+                            // is even shorter than that, chunks went missing and
+                            // the page has to restart the file from the start.
+                            const uint64_t expected = (uint64_t) chunk_number * chunk_size;
+                            const int64_t current = FS::GetSize(new_file);
+                            if (current > (int64_t) expected)
+                            {
+                                if (FS::Truncate(new_file, (int64_t) expected))
+                                {
+                                    out = FS::Append(new_file);
+                                    if (out < 0)
+                                        restart_upload = true;
+                                }
+                                else
+                                    restart_upload = true;
+                            }
+                            else if (current == (int64_t) expected)
+                            {
+                                out = FS::Append(new_file);
+                                if (out < 0)
+                                    restart_upload = true;
+                            }
+                            else
+                            {
+                                restart_upload = true;
+                                FS::Rm(new_file);
+                            }
+                        }
                     }
                     return true;
                 },
@@ -4189,6 +4314,39 @@ namespace HttpServer
             if (out >= 0)
             {
                 FS::Close(out);
+            }
+
+            if (create_failed)
+            {
+                // The destination folder is gone or the disk refused the file;
+                // retrying the same chunks cannot help.
+                failed(res, 200, "Cannot create the file");
+                return;
+            }
+
+            if (restart_upload)
+            {
+                // The partial file went missing chunks (or could not be trimmed
+                // back to a chunk boundary). Drop any stale activity for it and
+                // tell the page to restart this file from chunk zero.
+                {
+                    std::lock_guard<std::mutex> lock(local_upload_mutex);
+                    std::map<std::string, LocalUploadState>::iterator it = local_uploads.find(new_file);
+                    if (it != local_uploads.end())
+                    {
+                        Activities::Finish(it->second.activity_id, ACTIVITY_CANCELLED);
+                        local_uploads.erase(it);
+                    }
+                }
+
+                json_object *result = json_object_new_object();
+                JsonObjectRef result_ref(result);
+                json_object_object_add(result, "success", json_object_new_boolean(false));
+                json_object_object_add(result, "restart", json_object_new_boolean(true));
+                const char *result_str = json_object_to_json_string(result);
+                res.status = 200;
+                res.set_content(result_str, strlen(result_str), "application/json");
+                return;
             }
 
             if (cancel_upload)
@@ -4367,10 +4525,24 @@ namespace HttpServer
                 name = path.substr(slash_pos+1);
 
             res.set_header("Content-Disposition", "attachment; filename=\"" + name + "\"");
+            // The page can resume an interrupted download with a Range request;
+            // advertise that so clients know they may ask for the tail.
+            res.set_header("Accept-Ranges", "bytes");
             std::shared_ptr<std::vector<char>> buffer = std::make_shared<std::vector<char>>(4 * 1024 * 1024);
+            // Bytes served so far in this response. A Range request starts past
+            // the beginning of the file, so the handle has to move there before
+            // reading; a full download keeps the cheap sequential path.
+            auto served = std::make_shared<uint64_t>(0);
             res.set_content_provider(
                 size, "application/octet-stream",
-                [in, buffer](size_t offset, size_t length, DataSink &sink) {
+                [in, buffer, served](size_t offset, size_t length, DataSink &sink) {
+                    if (offset != *served)
+                    {
+                        if (FS::Seek(in, offset) < 0)
+                            return false;
+                    }
+                    *served = offset;
+
                     // One reusable heap buffer instead of a 1 MB stack VLA per
                     // call, and read sequentially rather than seeking each time.
                     size_t size_to_read = std::min(static_cast<size_t>(length), buffer->size());
@@ -4379,6 +4551,7 @@ namespace HttpServer
                     if (read_len == 0)
                         return false;
 
+                    *served += (uint64_t) read_len;
                     return sink.write(buffer->data(), read_len);
                 },
                 [in](bool success) {

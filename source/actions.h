@@ -78,6 +78,28 @@ namespace Actions
     // Creates the client that matches a site's URL scheme, without connecting.
     RemoteClient *CreateRemoteClient(RemoteSettings *settings);
 
+    // Resumable transfers shared by the native UI and the web UI's cross-pane
+    // copies. Each reads RemotePool::CurrentClient(), so the calling thread
+    // must have a client set (RemotePool::SetThreadClient) and own a running
+    // Activities::Guard; progress and cancel flow through that activity.
+    // `settings` supplies the per-server retry/thread tuning; nullptr falls
+    // back to the native active site's profile.
+    //
+    // Downloads a remote file into "<dest>.part", resuming from the partial
+    // file when a previous attempt was interrupted. 1 on success, 0 on
+    // failure (the .part file is kept for the next attempt).
+    int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size,
+                              const RemoteSettings *settings = nullptr);
+    // Downloads a remote file as parallel chunk streams into "<dest>.part".
+    // Returns -1 while another parallel download owns the shared machinery.
+    int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size,
+                             const RemoteSettings *settings = nullptr);
+    bool ParallelDownloadBusy();
+    // Uploads a local file to "<dest>.part" on the remote, resuming from the
+    // remote partial file's size, and renames it into place when complete.
+    int UploadFileResumable(const char *src, const char *dest, uint64_t total_size,
+                            const RemoteSettings *settings = nullptr);
+
     void RefreshLocalFiles(bool apply_filter);
     void RefreshRemoteFiles(bool apply_filter);
     void HandleChangeLocalDirectory(const DirEntry entry);

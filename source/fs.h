@@ -55,6 +55,11 @@ namespace FS
     // open file for writing, next write will append data to end of it
     int Append(const std::string &path);
 
+    // Shrinks an existing file to the given size, dropping any bytes past it.
+    // Used to trim the partial tail a chunked upload leaves when a connection
+    // dies mid-chunk, so the next chunk can append at the right offset.
+    bool Truncate(const std::string &path, int64_t size);
+
     void Close(int f);
 
     int64_t Seek(int f, uint64_t offset);

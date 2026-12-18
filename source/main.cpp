@@ -16,7 +16,7 @@
 #include <orbis/Pad.h>
 #include <orbis/AudioOut.h>
 #include <orbis/Net.h>
-// #include <dbglogger.h>
+#include <dbglogger.h>
 
 #ifndef EZREMOTE_HEADLESS_APP
 #include <orbis/Pad.h>
@@ -51,7 +51,7 @@ extern "C"
 
 #define FRAME_WIDTH 1920
 #define FRAME_HEIGHT 1080
-#define NET_HEAP_SIZE   (5 * 1024 * 1024)
+#define NET_HEAP_SIZE   (20 * 1024 * 1024)
 
 
 
@@ -241,8 +241,8 @@ bool headless_mode = false;
 
 int main(int argc, char *argv[])
 {
-	// dbglogger_init();
-	// dbglogger_log("If you see this you've set up dbglogger correctly.");
+	dbglogger_init();
+	dbglogger_log("If you see this you've set up dbglogger correctly.");
 
 	int rc;
 	// No buffering

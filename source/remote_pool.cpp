@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include <dbglogger.h>
 #include "remote_pool.h"
 #include "actions.h"
 
@@ -16,13 +17,13 @@ namespace
 
     // Enough to overlap a couple of operations without exhausting the console's
     // session slots.
-    const size_t POOL_MAX_PER_SITE = 6;
+    const size_t POOL_MAX_PER_SITE = 24;
 
     // Live (checked out) connections per site: beyond this, callers wait so a
     // burst of requests cannot exhaust the server's session limit.
     // Transfers can hold a slot for minutes; keep enough headroom that
     // browsing and short commands are never starved.
-    const int POOL_MAX_CHECKED_OUT = 8;
+    const int POOL_MAX_CHECKED_OUT = 10;
     std::condition_variable pool_cv;
     std::map<std::string, int> pool_checked_out;
 
@@ -36,6 +37,7 @@ namespace
 namespace RemotePool
 {
     static thread_local RemoteClient *tls_client = nullptr;
+    static thread_local const RemoteSettings *tls_settings = nullptr;
 
     RemoteClient *CurrentClient()
     {
@@ -45,6 +47,16 @@ namespace RemotePool
     void SetThreadClient(RemoteClient *client)
     {
         tls_client = client;
+    }
+
+    const RemoteSettings *ThreadSettings()
+    {
+        return tls_settings;
+    }
+
+    void SetThreadSettings(const RemoteSettings *settings)
+    {
+        tls_settings = settings;
     }
 
     static RemoteClient *AcquireLocked(const RemoteSettings &settings, const std::string &key);
@@ -58,7 +70,11 @@ namespace RemotePool
             // Bounded wait: a leaked connection must not deadlock the site.
             if (!pool_cv.wait_for(lock, std::chrono::seconds(60),
                     [&]{ return pool_checked_out[key] < POOL_MAX_CHECKED_OUT; }))
+            {
+                dbglogger_log("[POOL] Timeout waiting for connection (checked_out=%d, max=%d)", 
+                        pool_checked_out[key], POOL_MAX_CHECKED_OUT);
                 return nullptr;
+            }
             pool_checked_out[key]++;
         }
 
@@ -105,14 +121,20 @@ namespace RemotePool
 
         RemoteClient *client = Actions::CreateRemoteClient(const_cast<RemoteSettings *>(&settings));
         if (client == nullptr)
+        {
+            dbglogger_log("[POOL] Failed to create new client");
             return nullptr;
+        }
 
         if (!client->Connect(settings.server, settings.username, settings.password))
         {
+            dbglogger_log("[POOL] Failed to connect new client to %s", settings.server);
             client->Quit();
             delete client;
             return nullptr;
         }
+
+        dbglogger_log("[POOL] Created new connection to %s", settings.server);
 
         {
             std::lock_guard<std::mutex> lock(pool_mutex);
@@ -145,11 +167,13 @@ namespace RemotePool
             {
                 idle.push_back(client);
                 pooled = true;
+                dbglogger_log("[POOL] Released connection back to pool (idle=%zu)", idle.size());
             }
         }
 
         if (!pooled)
         {
+            dbglogger_log("[POOL] Closing connection (not pooled)");
             client->Quit();
             delete client;
             std::lock_guard<std::mutex> lock(pool_mutex);

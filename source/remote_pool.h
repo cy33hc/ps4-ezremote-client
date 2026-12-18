@@ -31,6 +31,12 @@ namespace RemotePool
     // thread's checked-out client, otherwise the browsing client.
     RemoteClient *CurrentClient();
     void SetThreadClient(RemoteClient *client);
+
+    // Thread-local settings override: workers spawned for a transfer pick their
+    // pooled connection from these settings instead of the native active site,
+    // so web-initiated transfers use the site the transfer belongs to.
+    const RemoteSettings *ThreadSettings();
+    void SetThreadSettings(const RemoteSettings *settings);
 }
 
 #endif

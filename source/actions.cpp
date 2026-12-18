@@ -44,12 +44,17 @@
 #include "sfo.h"
 #include "zip_util.h"
 
+#include <dbglogger.h>
+
 #define PARALLEL_DOWNLOAD_CHUNK_SIZE (1024 * 1024)
 // Sliding window for the ordered-write queue: at most this many chunks may be
 // in flight (downloading or queued) at once. Workers run ahead of the writer
 // by up to this many chunks, which bounds memory at cap * chunk size while
 // still overlapping downloads with disk writes.
 #define PARALLEL_DOWNLOAD_QUEUE_CHUNKS (2 * MAX_PARALLEL_DOWNLOAD_THREADS)
+
+// Debug logging for parallel download troubleshooting
+#define PARALLEL_DEBUG(fmt, ...) dbglogger_log("[PARALLEL] " fmt, ##__VA_ARGS__)
 
 namespace Actions
 {
@@ -72,15 +77,21 @@ namespace Actions
 
     // Worker-thread connection guard. All action helpers read
     // RemotePool::CurrentClient(), so a disconnect cannot invalidate the
-    // client while a background operation is running.
+    // client while a background operation is running. Workers spawned for a
+    // specific transfer carry its site settings, so they connect to that site
+    // even when it is not the native UI's active one.
     struct ThreadClient
     {
         std::shared_ptr<RemoteClient> held;
 
         ThreadClient()
         {
-            if (remote_settings != nullptr)
-                held = RemotePool::AcquireShared(*remote_settings);
+            const RemoteSettings *settings = RemotePool::ThreadSettings();
+            if (settings == nullptr)
+                settings = remote_settings;
+
+            if (settings != nullptr)
+                held = RemotePool::AcquireShared(*settings);
             RemotePool::SetThreadClient(held.get());
         }
 
@@ -103,6 +114,7 @@ namespace Actions
         int file;             // shared part-file handle, opened by the caller
         int state_file;       // shared progress sidecar handle, -1 when absent
         int retries;          // extra attempts per chunk, from the server profile
+        const RemoteSettings *settings; // site the workers connect to
     };
 
     struct ParallelPendingChunk
@@ -130,6 +142,11 @@ namespace Actions
     // get a pooled connection decrements this on its way out; the job aborts
     // only when the count reaches zero (nobody left to download).
     static std::atomic<int> parallel_workers_alive{0};
+
+    // The chunk queue and progress counters above are process-wide, so only
+    // one parallel download may run at a time; callers fall back to the
+    // single-stream resumable download while one is in flight.
+    static std::atomic<bool> parallel_busy{false};
 
     static int FtpCallback(int64_t xfered, void *arg)
     {
@@ -519,12 +536,16 @@ namespace Actions
 
     // Downloads into "<dest>.part" and resumes from its current size when a
     // previous attempt was interrupted. The partial file is kept on failure.
-    static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    // Reads RemotePool::CurrentClient(); `settings` supplies the retry count,
+    // defaulting to the native active site's profile.
+    int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size,
+                              const RemoteSettings *settings)
     {
         RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
-        const int retries = remote_settings->transfer_retries;
+        const RemoteSettings *cfg = settings != nullptr ? settings : remote_settings;
+        const int retries = cfg->transfer_retries;
         int attempts = retries + 1;
 
         int64_t existing_part = FS::GetSize(part);
@@ -658,11 +679,16 @@ namespace Actions
         // Report into and watch the activity that owns the job, so a cancel
         // from either UI reaches this thread and progress lands on the right
         // entry.
+        PARALLEL_DEBUG("Worker thread starting (activity=%llu)", (unsigned long long)job->activity_id);
         Activities::SetCurrentId(job->activity_id);
 
+        // The worker belongs to this job's site, which is not necessarily the
+        // native UI's active one; ThreadClient picks the connection up from it.
+        RemotePool::SetThreadSettings(job->settings);
         ThreadClient thread_client;
         if (thread_client.held == nullptr)
         {
+            PARALLEL_DEBUG("Worker thread failed to acquire connection");
             // A worker that cannot get a connection only costs throughput:
             // the surviving workers claim every remaining chunk between them.
             // Abort the job only when no worker is left to make progress.
@@ -675,6 +701,7 @@ namespace Actions
         }
 
         RemoteClient *client = RemotePool::CurrentClient();
+        PARALLEL_DEBUG("Worker thread acquired connection");
 
         // Declared after thread_client so the callback is restored before the
         // pooled client is released back to the pool.
@@ -725,14 +752,28 @@ namespace Actions
                 if (Activities::Stopped() || parallel_abort)
                     break;
 
+                struct timespec start_ts;
+                clock_gettime(CLOCK_MONOTONIC, &start_ts);
+                PARALLEL_DEBUG("Worker downloading chunk %llu (offset=%llu, size=%llu)", 
+                               (unsigned long long)index, (unsigned long long)offset, (unsigned long long)to_read);
                 if (client->GetRange(job->src, buffer, to_read, offset) == 1)
                 {
+                    struct timespec end_ts;
+                    clock_gettime(CLOCK_MONOTONIC, &end_ts);
+                    uint64_t duration_us = (end_ts.tv_sec - start_ts.tv_sec) * 1000000 + 
+                                           (end_ts.tv_nsec - start_ts.tv_nsec) / 1000;
+                    PARALLEL_DEBUG("Chunk %llu completed in %llu us (%llu KB/s)", 
+                                   (unsigned long long)index, 
+                                   (unsigned long long)duration_us,
+                                   (unsigned long long)((to_read * 1000000) / (duration_us > 0 ? duration_us : 1) / 1024));
                     downloaded = true;
                     break;
                 }
 
                 ParallelJobError(job, "chunk %llu at %llu: %s",
                                  (unsigned long long)index, (unsigned long long)offset, client->LastResponse());
+                PARALLEL_DEBUG("Chunk %llu attempt %d failed: %s", 
+                               (unsigned long long)index, attempt + 1, client->LastResponse());
                 if (attempt + 1 < attempts)
                 {
                     ParallelSetRetryMessage(job, attempt + 1, job->retries);
@@ -742,6 +783,7 @@ namespace Actions
 
             if (!downloaded)
             {
+                PARALLEL_DEBUG("Worker aborting after chunk %llu failure", (unsigned long long)index);
                 ParallelStop(); // in-order writes: a missing chunk cannot be skipped
                 break;
             }
@@ -756,6 +798,7 @@ namespace Actions
                 std::unique_lock<std::mutex> lk(parallel_queue_mutex);
                 if (!parallel_abort && !Activities::Stopped())
                 {
+                    PARALLEL_DEBUG("Worker publishing chunk %llu to queue", (unsigned long long)index);
                     ParallelPendingChunk *node = (ParallelPendingChunk *)malloc(sizeof(ParallelPendingChunk));
                     if (node != nullptr)
                     {
@@ -790,6 +833,7 @@ namespace Actions
             }
         }
 
+        PARALLEL_DEBUG("Worker thread finished");
         free(buffer); // non-null only when the chunk never reached the queue
         return NULL;
     }
@@ -884,14 +928,18 @@ namespace Actions
     // finished chunk lands in "<dest>.part" strictly in order and a sidecar
     // state file records how many chunks have landed, so an interrupted
     // download resumes from the first missing chunk on the next run.
-    static int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size)
+    // Reads RemotePool::CurrentClient(); `settings` supplies the thread count
+    // and retry count, defaulting to the native active site's profile.
+    static int DownloadFileParallelImpl(const char *src, const char *dest, uint64_t total_size,
+                                        const RemoteSettings *settings)
     {
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
         std::string state = part + ".state";
         parallel_error[0] = '\0';
 
-        int num_threads = remote_settings->parallel_download_threads;
+        const RemoteSettings *cfg = settings != nullptr ? settings : remote_settings;
+        int num_threads = cfg->parallel_download_threads;
         if (num_threads < 1)
             num_threads = 1;
         if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
@@ -899,6 +947,10 @@ namespace Actions
 
         const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
         uint64_t num_chunks = (total_size + chunk_size - 1) / chunk_size;
+
+        PARALLEL_DEBUG("Starting parallel download: %d threads, %llu chunks of %dKiB, total=%llu bytes",
+                       num_threads, (unsigned long long)num_chunks, 
+                       (int)(PARALLEL_DOWNLOAD_CHUNK_SIZE / 1024), (unsigned long long)total_size);
 
         FS::MkDirs(dest_path, true);
 
@@ -947,7 +999,7 @@ namespace Actions
             {
                 // The filesystem would not hold a new file. Fall back to
                 // the single-stream resumable download.
-                return DownloadFileResumable(src, dest, total_size);
+                return DownloadFileResumable(src, dest, total_size, settings);
             }
 
             // Write the zeroed state file.
@@ -996,7 +1048,8 @@ namespace Actions
         job.error[0] = '\0';
         job.file = part_file;
         job.state_file = state_file;
-        job.retries = remote_settings->transfer_retries;
+        job.retries = cfg->transfer_retries;
+        job.settings = cfg;
 
         // One writer lands the queued chunks in order; the workers claim and
         // fetch chunks out of order and publish them to the queue. A worker
@@ -1015,7 +1068,7 @@ namespace Actions
             if (state_file >= 0)
                 FS::Close(state_file);
             FS::Rm(state);
-            return DownloadFileResumable(src, dest, total_size);
+            return DownloadFileResumable(src, dest, total_size, settings);
         }
 
         pthread_t thread_ids[MAX_PARALLEL_DOWNLOAD_THREADS];
@@ -1062,14 +1115,40 @@ namespace Actions
         return 0;
     }
 
+    // True while a parallel download owns the shared chunk machinery, so a
+    // second caller knows to fall back to the single-stream resumable path.
+    bool ParallelDownloadBusy()
+    {
+        return parallel_busy.load();
+    }
+
+    // Public entry point: claims the shared chunk machinery for the duration of
+    // the download. Returns -1 when another parallel download is already
+    // running, leaving the caller to choose a different strategy.
+    int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size,
+                             const RemoteSettings *settings)
+    {
+        bool expected = false;
+        if (!parallel_busy.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+            return -1;
+
+        int ret = DownloadFileParallelImpl(src, dest, total_size, settings);
+        parallel_busy.store(false, std::memory_order_release);
+        return ret;
+    }
+
     // Uploads through "<dest>.part" and resumes from the remote temporary
     // file's current size when the client supports offset writes. The partial
     // remote file is kept on failure.
-    static int UploadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    // Reads RemotePool::CurrentClient(); `settings` supplies the retry count,
+    // defaulting to the native active site's profile.
+    int UploadFileResumable(const char *src, const char *dest, uint64_t total_size,
+                            const RemoteSettings *settings)
     {
         RemoteClient *client = RemotePool::CurrentClient();
         std::string part = PartialPath(dest);
-        const int retries = remote_settings->transfer_retries;
+        const RemoteSettings *cfg = settings != nullptr ? settings : remote_settings;
+        const int retries = cfg->transfer_retries;
         int attempts = retries + 1;
         Activities::MessageCurrent("");
 
@@ -1429,8 +1508,15 @@ namespace Actions
             if (total_size > (uint64_t)resume_file_size && total_size > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
             {
-                if (remote_settings->parallel_download_threads > 1)
-                    return DownloadFileParallel(src, dest, total_size);
+                // The chunk machinery is process-wide; while another parallel
+                // download owns it, use the single-stream resumable path.
+                if (remote_settings->parallel_download_threads > 1 && !ParallelDownloadBusy())
+                {
+                    int ret = DownloadFileParallel(src, dest, total_size);
+                    if (ret != -1)
+                        return ret;
+                    // The machinery was claimed in the meantime.
+                }
                 return DownloadFileResumable(src, dest, total_size);
             }
             return RemotePool::CurrentClient()->Get(dest, src);
