@@ -123,6 +123,13 @@ namespace Actions
     void MoveRemoteFiles();
     void *CopyRemoteFilesThread(void *argp);
     void CopyRemoteFiles();
+    // Resumable single-file transfers, shared by the native UI and the web
+    // server's copy jobs. Downloads land in "<dest>.part" and resume from its
+    // current size; uploads resume onto a remote "<dest>.part" when the client
+    // accepts offset writes. The client is passed in so web jobs can use their
+    // own pooled connection instead of the browsing client.
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size);
+    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size);
     int DownloadAndInstallPkg(const std::string &filename, pkg_header *header, RemoteClient *client);
     int DownloadAndInstallPkg(const std::string &filename, pkg_header *header);
     int DownloadAndInstallPkg(RemoteClient *client, const std::string &path, pkg_header *header);

@@ -772,14 +772,32 @@ export default function App() {
 
   const uploadFiles = async (files: FileList) => {
     const chunkSize = 4 * 1024 * 1024;
+    // Extra attempts per chunk, mirroring the console's transferRetries setting.
+    let maxRetries = 3;
+    try {
+      const loaded = await api.getSettings();
+      if (Number.isFinite(loaded.transferRetries)) maxRetries = loaded.transferRetries;
+    } catch {
+      // Keep the default.
+    }
+
     let failed = false;
     let cancelledUpload = false;
     for (const file of Array.from(files)) {
       setBusy(`Uploading ${file.name}…`);
       try {
+        // Resume from the partial file the console may already hold. The
+        // server cuts it back to the chunk boundary before appending, so a
+        // half-written chunk is replaced instead of duplicated.
+        let offsetBytes = await api.uploadResumeSize(path, file.name);
+        if (offsetBytes >= file.size) offsetBytes = 0; // a complete file is overwritten from scratch
+
         const chunks = Math.max(1, Math.ceil(file.size / chunkSize));
+        let index = Math.floor(offsetBytes / chunkSize);
         let cancelled = false;
-        for (let index = 0; index < chunks; index += 1) {
+        let attempts = 0;
+
+        while (index < chunks && !cancelled) {
           const start = index * chunkSize;
           const form = new FormData();
           form.append("destination", path);
@@ -787,21 +805,53 @@ export default function App() {
           form.append("_chunkNumber", String(index));
           form.append("_totalSize", String(file.size));
           form.append("file", file.slice(start, Math.min(start + chunkSize, file.size)), file.name);
-          const response = await fetch("/__local__/upload", { method: "POST", body: form });
-          if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+
+          interface ChunkReply {
+            cancelled?: boolean;
+            result?: { success?: boolean; error?: string | null };
+          }
+          let body: ChunkReply | null = null;
+          try {
+            const response = await fetch("/__local__/upload", { method: "POST", body: form });
+            if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
+            body = (await response.json().catch(() => null)) as ChunkReply | null;
+          } catch (error) {
+            // The chunk may be half-written on the console. Ask where it
+            // actually stands and retry from there; the console truncates the
+            // file back to the chunk boundary, so nothing is duplicated.
+            attempts += 1;
+            if (attempts > maxRetries) throw error instanceof Error ? error : new Error("Upload failed");
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            offsetBytes = await api.uploadResumeSize(path, file.name);
+            const next = Math.floor(offsetBytes / chunkSize);
+            if (next >= chunks) break; // the console already holds the whole file
+            index = next;
+            continue;
+          }
+          attempts = 0;
 
           // The console drops the chunk once the activity is cancelled, so stop
           // sending the rest of this file (and the ones after it).
-          const body = (await response.json().catch(() => null)) as { cancelled?: boolean } | null;
           if (body?.cancelled) {
             cancelled = true;
             break;
           }
+          if (body?.result?.success === false)
+            throw new Error(body.result.error || "Upload failed");
+
+          index += 1;
         }
+
         if (cancelled) {
           cancelledUpload = true;
           break;
         }
+
+        // Verify the whole file arrived; a short file means something went
+        // wrong that the retries could not fix.
+        const finalSize = await api.uploadResumeSize(path, file.name);
+        if (finalSize !== file.size) throw new Error("Upload incomplete");
+
         notify(tp("Uploaded {name}", { name: file.name }), "success");
       } catch (error) {
         failed = true;
@@ -2745,4 +2795,3 @@ function Checkbox({
     </label>
   );
 }
-

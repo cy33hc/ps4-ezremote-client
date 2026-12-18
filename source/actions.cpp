@@ -466,9 +466,10 @@ namespace Actions
 
     // Downloads into "<dest>.part" and resumes from its current size when a
     // previous attempt was interrupted. The partial file is kept on failure.
-    static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    // The client is a parameter so the web server can pass its own pooled
+    // connection; the native UI passes RemotePool::CurrentClient().
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size)
     {
-        RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
         int attempts = transfer_retries + 1;
@@ -527,9 +528,8 @@ namespace Actions
     // Uploads through "<dest>.part" and resumes from the remote temporary
     // file's current size when the client supports offset writes. The partial
     // remote file is kept on failure.
-    static int UploadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size)
     {
-        RemoteClient *client = RemotePool::CurrentClient();
         std::string part = PartialPath(dest);
         int attempts = transfer_retries + 1;
         Activities::MessageCurrent("");
@@ -633,7 +633,7 @@ namespace Actions
             int64_t local_size = FS::GetSize(src);
             if (local_size > (int64_t)resume_file_size &&
                 RemotePool::CurrentClient()->SupportsResumeUpload(dest))
-                return UploadFileResumable(src, dest, (uint64_t)local_size);
+                return UploadFileResumable(RemotePool::CurrentClient(), src, dest, (uint64_t)local_size);
 
             return RemotePool::CurrentClient()->Put(src, dest);
         }
@@ -888,7 +888,7 @@ namespace Actions
             }
             if (total_size > (uint64_t)resume_file_size && total_size > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
-                return DownloadFileResumable(src, dest, total_size);
+                return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size);
             return RemotePool::CurrentClient()->Get(dest, src);
         }
 
