@@ -176,6 +176,12 @@ int SFTPClient::Connect(const std::string &url, const std::string &username, con
     }
 
     sftp_session = libssh2_sftp_init(session);
+    if (sftp_session == nullptr)
+    {
+        int err = libssh2_session_last_error(session, nullptr, nullptr, 0);
+        sprintf(this->response, "Failed to init SFTP subsystem: %d", err);
+        goto shutdown;
+    }
     this->connected = true;
     return 1;
 
@@ -291,6 +297,12 @@ int SFTPClient::Get(const std::string &outputfile, const std::string &path, uint
     }
 
     char *buff = (char *)malloc(FTP_CLIENT_BUFSIZ);
+    if (buff == NULL)
+    {
+        FS::Close(out);
+        libssh2_sftp_close(sftp_handle);
+        return 0;
+    }
     int rc, count = 0;
     ResetTransferredBytes();
     if (offset > 0)
@@ -373,6 +385,11 @@ int SFTPClient::GetRange(void *fp, DataSink &sink, uint64_t size, uint64_t offse
     libssh2_sftp_seek64(sftp_handle, offset);
 
     char *buff = (char *)malloc(FTP_CLIENT_BUFSIZ);
+    if (buff == nullptr)
+    {
+        sprintf(response, "Failed to allocate %u bytes", FTP_CLIENT_BUFSIZ);
+        return 0;
+    }
     int rc, count = 0;
     size_t bytes_remaining = size;
     do
@@ -405,12 +422,14 @@ int SFTPClient::GetRange(const std::string &path, void *buffer, uint64_t size, u
     uint64_t filesize;
     if (!Size(path.c_str(), &filesize))
     {
+        sprintf(response, "Unable to stat file with SFTP: %lu", libssh2_sftp_last_error(sftp_session));
         return 0;
     }
 
     LIBSSH2_SFTP_HANDLE *sftp_handle = libssh2_sftp_open(sftp_session, path.c_str(), LIBSSH2_FXF_READ, 0);
     if (!sftp_handle)
     {
+        sprintf(response, "Unable to open file with SFTP: %lu", libssh2_sftp_last_error(sftp_session));
         return 0;
     }
 
@@ -424,10 +443,26 @@ int SFTPClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
 {
     LIBSSH2_SFTP_HANDLE *sftp_handle = (LIBSSH2_SFTP_HANDLE *)fp;
 
+    // The caller owns the handle: GetRange(path, ...) and the remote archive
+    // reader close it after the last read.
     libssh2_sftp_seek64(sftp_handle, offset);
-    int count = libssh2_sftp_read(sftp_handle, (char *)buffer, size);
-    if (count != size)
-        return 0;
+
+    // libssh2_sftp_read may return a short read under load; keep reading
+    // until the whole range has arrived instead of failing the chunk.
+    char *out = (char *)buffer;
+    uint64_t remaining = size;
+    while (remaining > 0)
+    {
+        ssize_t count = libssh2_sftp_read(sftp_handle, out, (size_t)remaining);
+        if (count <= 0)
+        {
+            unsigned long err = libssh2_sftp_last_error(sftp_session);
+            sprintf(response, "SFTP read failed at %llu: %zd (err %lu)", (unsigned long long)offset, count, err);
+            return 0;
+        }
+        out += count;
+        remaining -= (uint64_t)count;
+    }
 
     return 1;
 }

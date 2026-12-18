@@ -45,6 +45,10 @@ namespace FS
     // open existing file in read/write, fails if file does not exist
     int OpenRW(const std::string &path);
 
+    // open existing file in read/write without truncating it, fails if the
+    // file does not exist; used to resume partial downloads.
+    int OpenUpdate(const std::string &path);
+
     // open existing file in read/write, fails if file does not exist
     int OpenRead(const std::string &path);
 

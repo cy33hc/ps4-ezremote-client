@@ -49,6 +49,7 @@ static char txt_bg_download_size[32];
 // Resume settings are edited in MB / retry counts, not raw bytes.
 static char txt_resume_file_size[16];
 static char txt_transfer_retries[16];
+static char txt_parallel_threads[16];
 
 static bool focus_connect_button = false;
 static bool focus_activities_button = false;
@@ -78,6 +79,7 @@ namespace Windows
         sprintf(txt_bg_download_size, "%lu", minimum_backgrond_file_size);
         sprintf(txt_resume_file_size, "%d", resume_file_size / (1024 * 1024));
         sprintf(txt_transfer_retries, "%d", transfer_retries);
+        sprintf(txt_parallel_threads, "%d", parallel_download_threads);
         dont_prompt_overwrite = false;
         confirm_transfer_state = -1;
         dont_prompt_overwrite_cb = false;
@@ -2465,6 +2467,27 @@ namespace Windows
                 }
                 ImGui::PopStyleVar();
 
+                field_size = ImGui::CalcTextSize(lang_strings[STR_PARALLEL_DOWNLOADS]);
+                width = field_size.x + 45;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                ImGui::Text("%s", lang_strings[STR_PARALLEL_DOWNLOADS]);
+                ImGui::SameLine();
+
+                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 1.0f));
+                sprintf(id, "%s##parallel_download_threads", txt_parallel_threads);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                if (ImGui::Button(id, ImVec2(835-width, 0)))
+                {
+                    ResetImeCallbacks();
+                    ime_single_field = txt_parallel_threads;
+                    ime_field_size = 3;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterParallelThreadsCallback;
+                    Dialog::initImeDialog(lang_strings[STR_PARALLEL_DOWNLOADS], txt_parallel_threads, 3, ORBIS_TYPE_NUMBER, 1050, 80);
+                    gui_mode = GUI_MODE_IME;
+                }
+                ImGui::PopStyleVar();
+
                 // Web Server settings
                 ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_WEB_SERVER]);
                 ImGui::Separator();
@@ -3429,6 +3452,21 @@ namespace Windows
                 retries = 20;
             transfer_retries = retries;
             sprintf(txt_transfer_retries, "%d", retries);
+        }
+    }
+
+    void AfterParallelThreadsCallback(int ime_result)
+    {
+        if (ime_result == IME_DIALOG_RESULT_FINISHED)
+        {
+            int threads = atoi(txt_parallel_threads);
+            if (threads < 1)
+                threads = 1;
+            if (threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+                threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+            parallel_download_threads = threads;
+            // Show the clamped value so the button label stays truthful.
+            sprintf(txt_parallel_threads, "%d", threads);
         }
     }
 

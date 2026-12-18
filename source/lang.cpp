@@ -218,6 +218,7 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Max retries for resumable upload/download",																								  // STR_RETRIES
 	"Retrying",																								  // STR_RETRYING
 	"Resuming previous download",																								  // STR_RESUMING_DOWNLOAD
+	"Parallel download threads",																								  // STR_PARALLEL_DOWNLOADS
 };
 
 bool needs_extended_font = false;

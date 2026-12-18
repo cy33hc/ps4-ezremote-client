@@ -107,6 +107,12 @@ namespace FS
         return fd;
     }
 
+    int OpenUpdate(const std::string &path)
+    {
+        int fd = open(path.c_str(), O_RDWR);
+        return fd;
+    }
+
     int OpenRead(const std::string &path)
     {
         int fd = open(path.c_str(), O_RDONLY);

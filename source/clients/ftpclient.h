@@ -94,6 +94,7 @@ public:
     void Close(void *fp);
 	std::vector<DirEntry> ListDir(const std::string &path);
 	void SetCallbackXferFunction(FtpCallbackXfer pointer);
+	FtpCallbackXfer GetCallbackXferFunction();
 	void SetCallbackArg(void *arg);
 	void SetCallbackBytes(int64_t bytes);
 	bool Noop();
