@@ -88,6 +88,12 @@ public:
     virtual int Quit() = 0;
     virtual ClientType clientType() = 0;
     virtual uint32_t SupportedActions() = 0;
+    // True when the server honours Range requests, so a partial download can
+    // resume from where the last attempt stopped.
+    virtual bool SupportsRange(const std::string &path) { return false; }
+    // True when the server accepts offset writes (REST, SMB lseek, WebDAV
+    // PATCH), so a partial upload can resume onto a remote .part file.
+    virtual bool SupportsResumeUpload(const std::string &path) { return false; }
 
 protected:
     std::atomic<uint64_t> transferred_bytes_{0};

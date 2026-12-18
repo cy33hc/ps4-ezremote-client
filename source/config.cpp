@@ -45,6 +45,8 @@ PackageUrlInfo install_pkg_url;
 char favorite_urls[MAX_FAVORITE_URLS][512];
 bool auto_delete_tmp_pkg;
 int max_edit_file_size;
+int resume_file_size;
+int transfer_retries;
 GoogleAppInfo gg_app;
 bool show_hidden_files;
 char alldebrid_api_key[64];
@@ -251,6 +253,18 @@ namespace CONFIG
 
         max_edit_file_size = ReadInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, MAX_EDIT_FILE_SIZE);
         WriteInt(CONFIG_GLOBAL, CONFIG_MAX_EDIT_FILE_SIZE, max_edit_file_size);
+
+        resume_file_size = ReadInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, DEFAULT_RESUME_FILE_SIZE);
+        if (resume_file_size < 0)
+            resume_file_size = DEFAULT_RESUME_FILE_SIZE;
+        WriteInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, resume_file_size);
+
+        transfer_retries = ReadInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, DEFAULT_TRANSFER_RETRIES);
+        if (transfer_retries < 0)
+            transfer_retries = DEFAULT_TRANSFER_RETRIES;
+        else if (transfer_retries > 20)
+            transfer_retries = 20;
+        WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
 
         show_hidden_files = ReadBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, false);
         WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_HIDDEN_FILES, show_hidden_files);
@@ -576,6 +590,8 @@ namespace CONFIG
         WriteString(CONFIG_HTTP_SERVER, CONFIG_HTTP_SERVER_COMPRESSED_FILE_PATH, compressed_file_path);
         WriteBool(CONFIG_GLOBAL, CONFIG_ENABLE_BG_DOWNLOAD, enable_background_download);
         WriteLong(CONFIG_GLOBAL, CONFIG_BG_DOWNLOAD_SIZE, minimum_backgrond_file_size);
+        WriteInt(CONFIG_GLOBAL, CONFIG_RESUME_FILE_SIZE, resume_file_size);
+        WriteInt(CONFIG_GLOBAL, CONFIG_TRANSFER_RETRIES, transfer_retries);
         WriteBool(CONFIG_GLOBAL, CONFIG_SHOW_ACTIVITY_DIALOG, show_activity_dialog);
         WriteBool(CONFIG_GLOBAL, CONFIG_HEADLESS_MODE, headless_enabled);
 

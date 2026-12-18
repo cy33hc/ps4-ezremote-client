@@ -108,6 +108,7 @@ int BaseClient::Size(const std::string &path, uint64_t *size)
 {
     Headers headers;
     SetCookies(headers);
+    range_supported = false;
 
     if (auto res = client->Head(GetFullPath(path), headers))
     {
@@ -116,9 +117,14 @@ int BaseClient::Size(const std::string &path, uint64_t *size)
             std::string content_length = res->get_header_value("Content-Length");
             if (content_length.length() > 0)
                 *size = atoll(content_length.c_str());
+
+            std::string accept_ranges = res->get_header_value("Accept-Ranges");
+            if (accept_ranges.find("bytes") != std::string::npos)
+                range_supported = true;
+
             return 1;
         }
-        else if (res->status == 405)// Server doesn't support HEAD request. Try get range with 0 bytes and grab size from the response header 
+        else if (res->status == 405)// Server doesn't support HEAD request. Try get range with 0 bytes and grab size from the response header
              // example: Content-Range: bytes 0-10/4372785
         {
             Headers headers = {{"Range", "bytes=0-1"}};
@@ -135,6 +141,9 @@ int BaseClient::Size(const std::string &path, uint64_t *size)
                         if (range_parts.size() == 2)
                         {
                             *size = atoll(range_parts[1].c_str());
+                            // A Content-Range reply means the server honours
+                            // Range requests, so downloads can resume.
+                            range_supported = true;
                             return 1;
                         }
                     }
@@ -153,17 +162,59 @@ int BaseClient::Size(const std::string &path, uint64_t *size)
     return 0;
 }
 
+bool BaseClient::SupportsRange(const std::string &path)
+{
+    // Filled in by Size(), which the resumable download path calls first.
+    return range_supported;
+}
+
 int BaseClient::Get(const std::string &outputfile, const std::string &path, uint64_t offset)
 {
-    std::ofstream file_stream(outputfile, std::ios::binary);
-    ResetTransferredBytes();
     uint64_t transfer_total = 0;
     if (Size(path, &transfer_total))
         SetTotalBytes(transfer_total);
+
+    // Resuming appends to the existing .part file and asks for the tail with
+    // a Range request.
+    std::ofstream file_stream(outputfile, offset > 0 ? (std::ios::binary | std::ios::app) : std::ios::binary);
+    ResetTransferredBytes();
+    if (offset > 0)
+        SetTransferredBytes(offset);
+
     Headers headers;
     SetCookies(headers);
+    if (offset > 0)
+    {
+        char range_header[64];
+        snprintf(range_header, sizeof(range_header), "bytes=%llu-", (unsigned long long)offset);
+        headers.emplace("Range", range_header);
+    }
 
+    /* Rejecting here cancels the request before the body is read, so a server
+     * that ignores the Range header cannot append a duplicated prefix to the
+     * partial file; the caller keeps the .part file and can retry. */
+    bool range_rejected = false;
     if (auto res = client->Get(GetFullPath(path), headers,
+                               [&](const httplib::Response &response)
+                               {
+                                   if (offset > 0 && response.status != 206)
+                                   {
+                                       range_rejected = true;
+                                       return false;
+                                   }
+                                   if (response.status == 206)
+                                   {
+                                       /* Make sure the server returned the range we asked for */
+                                       std::string content_range = response.get_header_value("Content-Range");
+                                       unsigned long long start = 0, end = 0;
+                                       if (sscanf(content_range.c_str(), "bytes %llu-%llu", &start, &end) == 2 && start != offset)
+                                       {
+                                           range_rejected = true;
+                                           return false;
+                                       }
+                                   }
+                                   return true;
+                               },
                                [&](const char *data, size_t data_length)
                                {
                                    file_stream.write(data, data_length);
@@ -177,7 +228,10 @@ int BaseClient::Get(const std::string &outputfile, const std::string &path, uint
     }
     else
     {
-        sprintf(this->response, "%s", httplib::to_string(res.error()).c_str());
+        if (range_rejected)
+            sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+        else
+            sprintf(this->response, "%s", httplib::to_string(res.error()).c_str());
     }
     return 0;
 }

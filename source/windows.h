@@ -183,6 +183,8 @@ namespace Windows
     void AferServerChangeCallback(int ime_result);
     void AfterHttpPortChangeCallback(int ime_result);
     void AfterMinBgDlSizeChangeCallback(int ime_result);
+    void AfterResumeSizeCallback(int ime_result);
+    void AfterRetriesCallback(int ime_result);
     void AfterEditorCallback(int ime_result);
 }
 

@@ -106,6 +106,8 @@ public:
 	std::string GetPath(std::string path1, std::string path2);
 	ClientType clientType();
 	uint32_t SupportedActions();
+	bool SupportsRange(const std::string &path);
+	bool SupportsResumeUpload(const std::string &path);
 
 private:
 	ftphandle *mp_ftphandle;

@@ -438,11 +438,171 @@ namespace Actions
         return confirm_state == CONFIRM_YES;
     }
 
+    static std::string PartialPath(const std::string &path)
+    {
+        return path + ".part";
+    }
+
+    static void SetRetryMessage(int retry, int total_retries)
+    {
+        char message[256];
+        snprintf(message, sizeof(message), "%s (%d/%d)", lang_strings[STR_RETRYING], retry, total_retries);
+        Activities::MessageCurrent(message);
+    }
+
+    static void SetResumeMessage(uint64_t downloaded)
+    {
+        char message[256];
+        if (downloaded >= 1024ull * 1024ull * 1024ull)
+            snprintf(message, sizeof(message), "%s (%.2f GB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / (1024.0 * 1024.0 * 1024.0));
+        else if (downloaded >= 1024ull * 1024ull)
+            snprintf(message, sizeof(message), "%s (%.2f MB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / (1024.0 * 1024.0));
+        else if (downloaded >= 1024ull)
+            snprintf(message, sizeof(message), "%s (%.2f KB)", lang_strings[STR_RESUMING_DOWNLOAD], downloaded / 1024.0);
+        else
+            snprintf(message, sizeof(message), "%s (%llu B)", lang_strings[STR_RESUMING_DOWNLOAD], (unsigned long long)downloaded);
+        Activities::MessageCurrent(message);
+    }
+
+    // Downloads into "<dest>.part" and resumes from its current size when a
+    // previous attempt was interrupted. The partial file is kept on failure.
+    static int DownloadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    {
+        RemoteClient *client = RemotePool::CurrentClient();
+        std::string dest_path = dest;
+        std::string part = PartialPath(dest_path);
+        int attempts = transfer_retries + 1;
+
+        int64_t existing_part = FS::GetSize(part);
+        if (existing_part > 0 && (uint64_t)existing_part < total_size)
+            SetResumeMessage((uint64_t)existing_part);
+        else
+            Activities::MessageCurrent("");
+
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            if (Activities::Stopped())
+                return 0;
+
+            int64_t existing = FS::GetSize(part);
+            uint64_t offset = existing > 0 ? (uint64_t)existing : 0;
+            if (offset > total_size)
+            {
+                // The remote size changed or an earlier server ignored the
+                // range request. Start over rather than keep bad data.
+                FS::Rm(part);
+                offset = 0;
+            }
+
+            if (offset == total_size)
+            {
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                Activities::MessageCurrent("");
+                return ret;
+            }
+
+            FS::MkDirs(dest_path, true);
+            client->Get(part, src, offset);
+            int64_t after = FS::GetSize(part);
+            if (after == (int64_t)total_size)
+            {
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                Activities::MessageCurrent("");
+                return ret;
+            }
+
+            if (Activities::Stopped())
+                return 0;
+
+            if (attempt + 1 < attempts)
+            {
+                SetRetryMessage(attempt + 1, transfer_retries);
+                sceKernelUsleep(1000000);
+            }
+        }
+
+        return 0;
+    }
+
+    // Uploads through "<dest>.part" and resumes from the remote temporary
+    // file's current size when the client supports offset writes. The partial
+    // remote file is kept on failure.
+    static int UploadFileResumable(const char *src, const char *dest, uint64_t total_size)
+    {
+        RemoteClient *client = RemotePool::CurrentClient();
+        std::string part = PartialPath(dest);
+        int attempts = transfer_retries + 1;
+        Activities::MessageCurrent("");
+
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            if (Activities::Stopped())
+                return 0;
+
+            uint64_t remote_size = 0;
+            uint64_t offset = client->Size(part, &remote_size) ? remote_size : 0;
+            if (offset > total_size)
+            {
+                client->Delete(part);
+                offset = 0;
+            }
+
+            if (offset < total_size)
+            {
+                int ret = client->Put(src, part, offset);
+                if (ret < 0)
+                {
+                    // The client rejected resuming (e.g. WebDAV PATCH is not
+                    // supported). Do not retry the same unsupported operation.
+                    Activities::MessageCurrent("");
+                    return 0;
+                }
+
+                uint64_t after = 0;
+                bool after_ok = client->Size(part, &after);
+                if ((after_ok && after == total_size) || (ret && !after_ok))
+                    offset = total_size;
+            }
+
+            if (offset == total_size)
+            {
+                if (client->Rename(part, dest))
+                {
+                    Activities::MessageCurrent("");
+                    return 1;
+                }
+                // Some servers refuse to replace an existing destination.
+                // Only remove it when the rename actually needs that.
+                if (client->FileExists(dest))
+                {
+                    client->Delete(dest);
+                    if (client->Rename(part, dest))
+                    {
+                        Activities::MessageCurrent("");
+                        return 1;
+                    }
+                }
+            }
+
+            if (Activities::Stopped())
+                return 0;
+
+            if (attempt + 1 < attempts)
+            {
+                SetRetryMessage(attempt + 1, transfer_retries);
+                sceKernelUsleep(1000000);
+            }
+        }
+
+        return 0;
+    }
+
     int UploadFile(const char *src, const char *dest)
     {
         if (Activities::Stopped())
             return 0;
         Activities::ItemCurrent(src);
+        Activities::MessageCurrent("");
         int ret;
         if (!RemotePool::CurrentClient()->Ping())
         {
@@ -470,6 +630,11 @@ namespace Actions
 
         if (confirm_state == CONFIRM_YES)
         {
+            int64_t local_size = FS::GetSize(src);
+            if (local_size > (int64_t)resume_file_size &&
+                RemotePool::CurrentClient()->SupportsResumeUpload(dest))
+                return UploadFileResumable(src, dest, (uint64_t)local_size);
+
             return RemotePool::CurrentClient()->Put(src, dest);
         }
 
@@ -691,6 +856,7 @@ namespace Actions
         if (Activities::Stopped())
             return 0;
         Activities::ItemCurrent(src);
+        Activities::MessageCurrent("");
         RemotePool::CurrentClient()->ResetTransferredBytes();
         uint64_t total_size = 0;
         if (!RemotePool::CurrentClient()->Size(src, &total_size))
@@ -720,6 +886,9 @@ namespace Actions
             {
                 return BackgroundDownload(src, dest, RemotePool::CurrentClient()->TotalBytes());
             }
+            if (total_size > (uint64_t)resume_file_size && total_size > 0 &&
+                RemotePool::CurrentClient()->SupportsRange(src))
+                return DownloadFileResumable(src, dest, total_size);
             return RemotePool::CurrentClient()->Get(dest, src);
         }
 

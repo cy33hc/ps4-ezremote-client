@@ -2130,6 +2130,11 @@ function ActivitiesDialog({
                   {item.item}
                 </p>
               ) : null}
+              {item.message ? (
+                <p className="mt-1 truncate text-[11px] text-amber-400" title={item.message}>
+                  {item.message}
+                </p>
+              ) : null}
               {item.state === 0 && item.total > 0 ? (
                 <div className="mt-2 flex items-center gap-2">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-abyss-700">

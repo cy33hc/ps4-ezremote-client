@@ -2372,6 +2372,8 @@ namespace HttpServer
                 json_object_object_add(item, "stateName", json_object_new_string(Activities::StateName(list[i].state)));
                 json_object_object_add(item, "label", json_object_new_string(list[i].label.c_str()));
                 json_object_object_add(item, "item", json_object_new_string(list[i].item.c_str()));
+                // Transient retry/resume notice for the current item.
+                json_object_object_add(item, "message", json_object_new_string(list[i].message.c_str()));
                 json_object_object_add(item, "done", json_object_new_uint64(list[i].done));
                 json_object_object_add(item, "total", json_object_new_uint64(list[i].total));
                 // Smoothed bytes/sec; the web UI renders it as MB/s.
@@ -3286,6 +3288,8 @@ namespace HttpServer
             json_object_object_add(result, "hasWebPassword", json_object_new_boolean(strlen(web_password) > 0));
             json_object_object_add(result, "webSessionTimeout", json_object_new_int(web_session_timeout));
             json_object_object_add(result, "minimumBackgroundFileSize", json_object_new_int64((int64_t)minimum_backgrond_file_size));
+            json_object_object_add(result, "resumeFileSize", json_object_new_int64((int64_t)resume_file_size));
+            json_object_object_add(result, "transferRetries", json_object_new_int(transfer_retries));
             json_object_object_add(result, "headlessMode", json_object_new_boolean(headless_enabled));
             json_object_object_add(result, "httpServerPort", json_object_new_int(http_server_port));
             json_object_object_add(result, "compressedFilePath", json_object_new_string(compressed_file_path));
@@ -3370,6 +3374,20 @@ namespace HttpServer
             json_object *num_obj = json_object_object_get(jobj, "minimumBackgroundFileSize");
             if (num_obj != nullptr)
                 minimum_backgrond_file_size = (uint64_t)json_object_get_int64(num_obj);
+
+            num_obj = json_object_object_get(jobj, "resumeFileSize");
+            if (num_obj != nullptr)
+            {
+                int64_t size = json_object_get_int64(num_obj);
+                resume_file_size = size < 0 ? DEFAULT_RESUME_FILE_SIZE : (int)size;
+            }
+
+            num_obj = json_object_object_get(jobj, "transferRetries");
+            if (num_obj != nullptr)
+            {
+                int retries = json_object_get_int(num_obj);
+                transfer_retries = retries < 0 ? DEFAULT_TRANSFER_RETRIES : (retries > 20 ? 20 : retries);
+            }
 
             num_obj = json_object_object_get(jobj, "httpServerPort");
             if (num_obj != nullptr)

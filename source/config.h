@@ -95,6 +95,12 @@
 #define CONFIG_TMP_FOLDER_PATH "temp_folder"
 
 #define CONFIG_LANGUAGE "language"
+#define CONFIG_RESUME_FILE_SIZE "resume_file_size"
+#define CONFIG_TRANSFER_RETRIES "transfer_retries"
+// Transfers larger than this go through the resumable .part pipeline; the
+// default matches the switch port so big PKGs survive a dropped connection.
+#define DEFAULT_RESUME_FILE_SIZE (100 * 1024 * 1024)
+#define DEFAULT_TRANSFER_RETRIES 3
 
 #define CONFIG_ENABLE_BG_DOWNLOAD "enable_background_download"
 #define CONFIG_SHOW_ACTIVITY_DIALOG "show_activity_dialog"
@@ -178,6 +184,10 @@ extern PackageUrlInfo install_pkg_url;
 extern char favorite_urls[MAX_FAVORITE_URLS][512];
 extern bool auto_delete_tmp_pkg;
 extern int max_edit_file_size;
+// Transfers above this size download/upload through a .part file that is
+// resumed after a failure; retries count extra attempts after the first.
+extern int resume_file_size;
+extern int transfer_retries;
 extern unsigned char cipher_key[32];
 extern unsigned char cipher_iv[16];
 extern GoogleAppInfo gg_app;

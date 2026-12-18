@@ -42,6 +42,8 @@ public:
     int Quit();
     ClientType clientType();
     uint32_t SupportedActions();
+    bool SupportsRange(const std::string &path);
+    bool SupportsResumeUpload(const std::string &path);
 
 protected:
     // SCP upload path. Returns 1 on success, 0 on failure, -1 when the server

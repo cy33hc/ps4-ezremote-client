@@ -31,6 +31,55 @@ int WebDAVClient::Connect(const std::string &host, const std::string &user, cons
     return BaseClient::Connect(url, user, pass, send_ping);
 }
 
+bool WebDAVClient::SupportsRange(const std::string &path)
+{
+    Headers headers;
+    SetCookies(headers);
+    std::string encoded_path = httplib::detail::encode_url(GetFullPath(path));
+
+    if (auto res = client->Head(encoded_path, headers))
+    {
+        if (HTTP_SUCCESS(res->status))
+        {
+            std::string accept_ranges = res->get_header_value("Accept-Ranges");
+            return accept_ranges.find("bytes") != std::string::npos;
+        }
+    }
+
+    return false;
+}
+
+bool WebDAVClient::SupportsResumeUpload(const std::string &path)
+{
+    // OPTIONS on a not-yet-created file can return 404. Ask the base
+    // collection instead so the check reflects server capabilities.
+    Request req;
+    Headers header = {{"Accept", "*/*"}};
+    std::string options_path = this->base_path.empty() ? "/" : this->base_path;
+
+    req.method = "OPTIONS";
+    req.path = httplib::detail::encode_url(options_path);
+    req.headers = header;
+    req.progress = Progress();
+
+    if (auto res = client->send(req))
+    {
+        if (!HTTP_SUCCESS(res->status))
+            return false;
+
+        std::string allow = res->get_header_value("Allow");
+        if (allow.find("PATCH") != std::string::npos)
+            return true;
+
+        std::string accept_patch = res->get_header_value("Accept-Patch");
+        if (accept_patch.find("octet-stream") != std::string::npos ||
+            accept_patch.find("patch") != std::string::npos)
+            return true;
+    }
+
+    return false;
+}
+
 Result WebDAVClient::PropFind(const std::string &path, int depth)
 {
     Request req;
@@ -192,8 +241,101 @@ std::vector<DirEntry> WebDAVClient::ListDir(const std::string &path)
     return out;
 }
 
+int WebDAVClient::PatchUpload(const std::string &inputfile, const std::string &path, uint64_t offset)
+{
+    int64_t total_size = FS::GetSize(inputfile);
+    if (total_size < 0 || offset > (uint64_t)total_size)
+    {
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    int in = FS::OpenRead(inputfile);
+    if (in < 0)
+    {
+        snprintf(this->response, sizeof(this->response), "%s", lang_strings[STR_FAIL_UPLOAD_MSG]);
+        return 0;
+    }
+
+    SetTotalBytes((uint64_t)total_size);
+    ResetTransferredBytes();
+    // Progress starts at the resume point so the bar shows overall progress.
+    SetTransferredBytes(offset);
+
+    char content_range[160];
+    snprintf(content_range, sizeof(content_range), "bytes %llu-%llu/%llu",
+             (unsigned long long)offset,
+             (unsigned long long)(total_size - 1),
+             (unsigned long long)total_size);
+    Headers headers = {
+        {"Content-Range", content_range},
+        {"Content-Type", "application/octet-stream"},
+    };
+
+    uint64_t bytes_remaining = (uint64_t)total_size - offset;
+    auto res = client->Patch(httplib::detail::encode_url(GetFullPath(path)), headers,
+                             (size_t)bytes_remaining,
+                             [&](size_t provider_offset, size_t length, DataSink &sink)
+                             {
+                                 if (Activities::Stopped())
+                                     return false;
+                                 size_t buf_size = MIN(length, (size_t)CPPHTTPLIB_RECV_BUFSIZ);
+                                 char *buf = (char *)malloc(buf_size);
+                                 if (buf == nullptr)
+                                     return false;
+                                 // The provider offset counts from the start of
+                                 // the PATCH body; the local file position is
+                                 // the resume offset plus that.
+                                 FS::Seek(in, offset + provider_offset);
+                                 size_t bytes_read = FS::Read(in, buf, buf_size);
+                                 if (bytes_read == 0)
+                                 {
+                                     free(buf);
+                                     return false;
+                                 }
+                                 bool ok = sink.write(buf, bytes_read);
+                                 if (ok)
+                                 {
+                                     AddTransferredBytes(bytes_read);
+                                     Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
+                                 }
+                                 free(buf);
+                                 return ok;
+                             },
+                             "application/octet-stream");
+
+    FS::Close(in);
+
+    if (res)
+    {
+        if (HTTP_SUCCESS(res->status))
+        {
+            SetTransferredBytes((uint64_t)total_size);
+            Activities::ProgressCurrent(TransferredBytes(), TotalBytes());
+            return 1;
+        }
+        if (res->status == 400 || res->status == 405 || res->status == 409 ||
+            res->status == 415 || res->status == 501)
+        {
+            // Server does not implement partial PATCH uploads.
+            snprintf(this->response, sizeof(this->response), "%d - %s", res->status, lang_strings[STR_UNSUPPORTED_OPERATION_MSG]);
+            return -1;
+        }
+        snprintf(this->response, sizeof(this->response), "%d - %s", res->status, lang_strings[STR_FAIL_UPLOAD_MSG]);
+    }
+    else
+    {
+        snprintf(this->response, sizeof(this->response), "%s", httplib::to_string(res.error()).c_str());
+    }
+    return 0;
+}
+
 int WebDAVClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)
 {
+    // A non-zero offset means the caller is resuming a remote .part file.
+    if (offset > 0)
+        return PatchUpload(inputfile, path, offset);
+
     size_t bytes_remaining = FS::GetSize(inputfile);
     SetTotalBytes(bytes_remaining);
     ResetTransferredBytes();

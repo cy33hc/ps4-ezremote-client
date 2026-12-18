@@ -277,16 +277,24 @@ int SFTPClient::Get(const std::string &outputfile, const std::string &path, uint
         return 0;
     }
 
-    int out = FS::Create(outputfile);
+    // Resuming continues the remote read at the offset and appends to the
+    // existing .part file instead of starting a new one.
+    if (offset > 0)
+        libssh2_sftp_seek64(sftp_handle, offset);
+
+    int out = offset > 0 ? FS::Append(outputfile) : FS::Create(outputfile);
     if (out < 0)
     {
         sprintf(response, "%s", lang_strings[STR_FAILED]);
+        libssh2_sftp_close(sftp_handle);
         return 0;
     }
 
     char *buff = (char *)malloc(FTP_CLIENT_BUFSIZ);
     int rc, count = 0;
     ResetTransferredBytes();
+    if (offset > 0)
+        SetTransferredBytes(offset);
 
     do
     {
@@ -430,13 +438,14 @@ int SFTPClient::Put(const std::string &inputfile, const std::string &path, uint6
     char *ptr, *buff;
     int rc;
 
-    transfer_total = FS::GetSize(inputfile);
-    SetTotalBytes(transfer_total);
-    if (transfer_total < 0)
+    int64_t local_size = FS::GetSize(inputfile);
+    if (local_size < 0 || offset > (uint64_t)local_size)
     {
         sprintf(response, "%s", lang_strings[STR_FAILED]);
         return 0;
     }
+    transfer_total = (uint64_t)local_size;
+    SetTotalBytes(transfer_total);
 
     int in = FS::OpenRead(inputfile);
     if (in < 0)
@@ -445,20 +454,36 @@ int SFTPClient::Put(const std::string &inputfile, const std::string &path, uint6
         return 0;
     }
 
+    // Resuming skips the bytes the remote .part file already has and writes
+    // into it at the right offset; a fresh upload truncates so stale data
+    // cannot linger past the new end.
+    if (offset > 0)
+        FS::Seek(in, offset);
+
+    unsigned long flags = LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT;
+    if (offset == 0)
+        flags |= LIBSSH2_FXF_TRUNC;
+
     LIBSSH2_SFTP_HANDLE *sftp_handle = libssh2_sftp_open(sftp_session, path.c_str(),
-                                                         LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC,
+                                                         flags,
                                                          LIBSSH2_SFTP_S_IRUSR | LIBSSH2_SFTP_S_IWUSR |
                                                              LIBSSH2_SFTP_S_IRGRP | LIBSSH2_SFTP_S_IROTH);
 
     if (!sftp_handle)
     {
         sprintf(response, "%s", "Unable to open file with SFTP");
+        FS::Close(in);
         return 0;
     }
+
+    if (offset > 0)
+        libssh2_sftp_seek64(sftp_handle, offset);
 
     buff = (char *)malloc(FTP_CLIENT_BUFSIZ);
     int nread, count = 0;
     ResetTransferredBytes();
+    if (offset > 0)
+        SetTransferredBytes(offset);
 
     do
     {
@@ -718,6 +743,18 @@ void SFTPClient::Close(void *fp)
 ClientType SFTPClient::clientType()
 {
     return CLIENT_TYPE_SFTP;
+}
+
+bool SFTPClient::SupportsRange(const std::string &path)
+{
+    // SFTP reads are offsettable natively.
+    return true;
+}
+
+bool SFTPClient::SupportsResumeUpload(const std::string &path)
+{
+    // SFTP writes can seek into an existing file.
+    return true;
 }
 
 uint32_t SFTPClient::SupportedActions()

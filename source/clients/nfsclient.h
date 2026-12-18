@@ -45,6 +45,8 @@ public:
 	int Head(const std::string &path, void *buffer, uint64_t len);
 	ClientType clientType();
 	uint32_t SupportedActions();
+	bool SupportsRange(const std::string &path);
+	bool SupportsResumeUpload(const std::string &path);
 
 private:
 	int _Rmdir(const std::string &ppath);

@@ -24,10 +24,16 @@ public:
     std::vector<DirEntry> ListDir(const std::string &path);
     ClientType clientType();
     uint32_t SupportedActions();
+    bool SupportsRange(const std::string &path);
+    bool SupportsResumeUpload(const std::string &path);
     static std::string GetHttpUrl(std::string url);
 
 private:
     Result PropFind(const std::string &path, int depth);
+    // Uploads the tail of a local file with PATCH + Content-Range so an
+    // interrupted upload can resume onto a remote .part file. Returns -1 when
+    // the server rejects partial uploads, so callers do not retry.
+    int PatchUpload(const std::string &inputfile, const std::string &path, uint64_t offset);
 };
 
 #endif

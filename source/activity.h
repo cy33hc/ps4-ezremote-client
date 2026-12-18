@@ -51,6 +51,9 @@ struct Activity
     int state;
     std::string label;
     std::string item;
+    // Transient status line for the running item, e.g. a retry or resume
+    // notice; cleared when the activity finishes.
+    std::string message;
     uint64_t done;
     uint64_t total;
     bool cancel;       // requested by the user
@@ -97,6 +100,10 @@ namespace Activities
     // Same for the calling thread's activity, so deep helpers can keep the
     // "current file" line up to date without carrying the id around.
     void ItemCurrent(const std::string &item);
+    // Transient status for the current item, e.g. "Retrying (2/3)" or a
+    // resume notice. Pass an empty string to clear it.
+    void Message(uint64_t id, const std::string &message);
+    void MessageCurrent(const std::string &message);
     // Marks the calling thread's activity as interruptible or not, e.g. an
     // install hands off to the system installer, which cannot be stopped.
     void SetCancellable(bool cancellable);

@@ -296,3 +296,9 @@ std::string GithubClient::GetRedirectUrl(const std::string &path)
     delete(tmp_client);
     return redirect_url;
 }
+
+bool GithubClient::SupportsRange(const std::string &path)
+{
+    // Asset downloads go through BaseClient, which honours Range requests.
+    return true;
+}

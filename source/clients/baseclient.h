@@ -46,6 +46,7 @@ public:
     ClientType clientType();
     uint32_t SupportedActions();
     void SetClientPathEncoding(bool enabled);
+    bool SupportsRange(const std::string &path);
     static std::string Escape(const std::string &url);
     static std::string UnEscape(const std::string &url);
 
@@ -57,6 +58,8 @@ protected:
     std::string host_url;
     char response[512];
     bool connected = false;
+    // Set by Size() from the server's Accept-Ranges / Content-Range reply.
+    bool range_supported = false;
     std::map<std::string, std::string> cookies;
 };
 

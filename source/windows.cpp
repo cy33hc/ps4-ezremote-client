@@ -46,6 +46,9 @@ static bool show_ezremote_server_warning;
 
 static char txt_http_server_port[6];
 static char txt_bg_download_size[32];
+// Resume settings are edited in MB / retry counts, not raw bytes.
+static char txt_resume_file_size[16];
+static char txt_transfer_retries[16];
 
 static bool focus_connect_button = false;
 static bool focus_activities_button = false;
@@ -73,6 +76,8 @@ namespace Windows
         sprintf(remote_filter, "");
         sprintf(txt_http_server_port, "%d", http_server_port);
         sprintf(txt_bg_download_size, "%lu", minimum_backgrond_file_size);
+        sprintf(txt_resume_file_size, "%d", resume_file_size / (1024 * 1024));
+        sprintf(txt_transfer_retries, "%d", transfer_retries);
         dont_prompt_overwrite = false;
         confirm_transfer_state = -1;
         dont_prompt_overwrite_cb = false;
@@ -2217,6 +2222,13 @@ namespace Windows
                         ImGui::TextDisabled("%s", item.item.c_str());
                         ImGui::SetWindowFontScale(1.0f);
                     }
+                    if (!item.message.empty())
+                    {
+                        // Retry/resume notice for the current item.
+                        ImGui::SetWindowFontScale(0.75f);
+                        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.0f, 1.0f), "%s", item.message.c_str());
+                        ImGui::SetWindowFontScale(1.0f);
+                    }
                     if (item.state == ACTIVITY_RUNNING && item.total > 0)
                     {
                         float fraction = item.done * 1.0f / (float) item.total;
@@ -2346,21 +2358,18 @@ namespace Windows
                     }
                     ImGui::EndCombo();
                 }
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_AUTO_DELETE_TMP_PKG]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(805);
                 ImGui::Checkbox("##auto_delete_tmp_pkg", &auto_delete_tmp_pkg);
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_SHOW_HIDDEN_FILES]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(805);
                 ImGui::Checkbox("##show_hidden_files", &show_hidden_files);
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_TEMP_DIRECTORY]);
@@ -2380,21 +2389,18 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_ENABLE_BG_DOWNLOAD]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(805);
                 ImGui::Checkbox("##enable_bg_download", &enable_background_download);
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_SHOW_ACTIVITIES_DIALOG]);
                 ImGui::SameLine();
                 ImGui::SetCursorPosX(805);
                 ImGui::Checkbox("##show_activity_dialog", &show_activity_dialog);
-                ImGui::Separator();
 
                 field_size = ImGui::CalcTextSize(lang_strings[STR_BG_DOWNLOAD_MIN_SIZE]);
                 width = field_size.x + 45;
@@ -2416,7 +2422,48 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
+
+                field_size = ImGui::CalcTextSize(lang_strings[STR_RESUME_FILE_SIZE]);
+                width = field_size.x + 45;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                ImGui::Text("%s", lang_strings[STR_RESUME_FILE_SIZE]);
+                ImGui::SameLine();
+
+                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 1.0f));
+                sprintf(id, "%s MB##resume_file_size", txt_resume_file_size);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                if (ImGui::Button(id, ImVec2(835-width, 0)))
+                {
+                    ResetImeCallbacks();
+                    ime_single_field = txt_resume_file_size;
+                    ime_field_size = 9;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterResumeSizeCallback;
+                    Dialog::initImeDialog(lang_strings[STR_RESUME_FILE_SIZE], txt_resume_file_size, 9, ORBIS_TYPE_NUMBER, 1050, 80);
+                    gui_mode = GUI_MODE_IME;
+                }
+                ImGui::PopStyleVar();
+
+                field_size = ImGui::CalcTextSize(lang_strings[STR_RETRIES]);
+                width = field_size.x + 45;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                ImGui::Text("%s", lang_strings[STR_RETRIES]);
+                ImGui::SameLine();
+
+                ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 1.0f));
+                sprintf(id, "%s##transfer_retries", txt_transfer_retries);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
+                if (ImGui::Button(id, ImVec2(835-width, 0)))
+                {
+                    ResetImeCallbacks();
+                    ime_single_field = txt_transfer_retries;
+                    ime_field_size = 3;
+                    ime_callback = SingleValueImeCallback;
+                    ime_after_update = AfterRetriesCallback;
+                    Dialog::initImeDialog(lang_strings[STR_RETRIES], txt_transfer_retries, 3, ORBIS_TYPE_NUMBER, 1050, 80);
+                    gui_mode = GUI_MODE_IME;
+                }
+                ImGui::PopStyleVar();
 
                 // Web Server settings
                 ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_WEB_SERVER]);
@@ -2447,7 +2494,6 @@ namespace Windows
                     Dialog::initImeDialog(lang_strings[STR_PORT], txt_http_server_port, 5, ORBIS_TYPE_NUMBER, 1050, 80);
                     gui_mode = GUI_MODE_IME;
                 }
-                ImGui::Separator();
 
                 field_size = ImGui::CalcTextSize("Session timeout");
                 width = field_size.x + 45;
@@ -2463,7 +2509,6 @@ namespace Windows
                 ImGui::SameLine();
                 if (ImGui::Button("+##session_timeout_inc", ImVec2(45, 0)))
                     web_session_timeout = web_session_timeout < 1435 ? web_session_timeout + 5 : 1440;
-                ImGui::Separator();
 
                 field_size = ImGui::CalcTextSize("Web UI password");
                 width = field_size.x + 45;
@@ -2486,7 +2531,6 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_COMPRESSED_FILE_PATH]);
@@ -2505,7 +2549,6 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
 
                 sprintf(id, "%s##settings", lang_strings[STR_RESTART_SERVER]);
                 if (is_server_started)
@@ -2559,7 +2602,6 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
 
                 ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_REALDEBRID]);
                 ImGui::Separator();
@@ -2586,7 +2628,6 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
-                ImGui::Separator();
 
                 // Google settings
                 ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", lang_strings[STR_GOOGLE]);
@@ -2613,7 +2654,7 @@ namespace Windows
                     Dialog::initImeDialog(lang_strings[STR_CLIENT_ID], gg_app.client_id, 139, ORBIS_TYPE_BASIC_LATIN, 1050, 80);
                     gui_mode = GUI_MODE_IME;
                 }
-                ImGui::Separator();
+
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);
                 ImGui::Text("%s", lang_strings[STR_CLIENT_SECRET]);
                 ImGui::SameLine();
@@ -3359,6 +3400,35 @@ namespace Windows
         if (ime_result == IME_DIALOG_RESULT_FINISHED)
         {
             minimum_backgrond_file_size = atol(txt_bg_download_size);
+        }
+    }
+
+    void AfterResumeSizeCallback(int ime_result)
+    {
+        if (ime_result == IME_DIALOG_RESULT_FINISHED)
+        {
+            long mb = strtol(txt_resume_file_size, nullptr, 10);
+            if (mb < 0)
+                mb = 0;
+            if (mb > 2000)
+                mb = 2000;
+            resume_file_size = (int)(mb * 1024 * 1024);
+            // Show the clamped value so the button label stays truthful.
+            sprintf(txt_resume_file_size, "%ld", mb);
+        }
+    }
+
+    void AfterRetriesCallback(int ime_result)
+    {
+        if (ime_result == IME_DIALOG_RESULT_FINISHED)
+        {
+            int retries = atoi(txt_transfer_retries);
+            if (retries < 0)
+                retries = 0;
+            if (retries > 20)
+                retries = 20;
+            transfer_retries = retries;
+            sprintf(txt_transfer_retries, "%d", retries);
         }
     }
 

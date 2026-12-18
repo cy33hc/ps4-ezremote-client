@@ -20,6 +20,7 @@ public:
     int GetRange(const std::string &path, DataSink &sink, uint64_t size, uint64_t offset);
     int Head(const std::string &path, void *buffer, uint64_t len);
     std::string GetRedirectUrl(const std::string &path);
+    bool SupportsRange(const std::string &path);
 
 private:
     struct GitAsset

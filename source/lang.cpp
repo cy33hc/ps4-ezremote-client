@@ -214,6 +214,10 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Use only from a web browser (no console screen)",																								  // STR_HEADLESS_MODE
 	"ezRemote Client started in web browser mode",																								  // STR_HEADLESS_STARTED_MSG
 	"ezRemote Client browse mode is closing",																								  // STR_CLOSING_MSG
+	"Resume upload/download file size (MB)",																								  // STR_RESUME_FILE_SIZE
+	"Max retries for resumable upload/download",																								  // STR_RETRIES
+	"Retrying",																								  // STR_RETRYING
+	"Resuming previous download",																								  // STR_RESUMING_DOWNLOAD
 };
 
 bool needs_extended_font = false;

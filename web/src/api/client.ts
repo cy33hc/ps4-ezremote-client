@@ -270,6 +270,10 @@ export interface Settings {
   enableBackgroundDownload: boolean;
   showActivityDialog: boolean;
   minimumBackgroundFileSize: number;
+  /** Transfers larger than this resume through a .part file (bytes). */
+  resumeFileSize: number;
+  /** Extra attempts after the first for resumable transfers. */
+  transferRetries: number;
   headlessMode: boolean;
   httpServerPort: number;
   compressedFilePath: string;
@@ -446,6 +450,8 @@ export interface Activity {
   itemsTotal: number;
   label: string;
   item: string;
+  /** Transient retry/resume notice for the current item; empty when none. */
+  message?: string;
   done: number;
   total: number;
   /** Smoothed transfer rate in bytes/sec; 0 until the first samples arrive. */
