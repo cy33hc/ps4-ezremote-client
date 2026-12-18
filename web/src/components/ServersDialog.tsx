@@ -20,6 +20,8 @@ interface FormState {
   defaultDirectory: string;
   enableRpi: boolean;
   enableDiskCache: boolean;
+  transferRetries: string;
+  parallelThreads: string;
 }
 
 function toForm(profile: ServerProfile): FormState {
@@ -32,6 +34,8 @@ function toForm(profile: ServerProfile): FormState {
     enableRpi: profile.enableRpi,
     // A stored profile can predate the dependency; never show it enabled.
     enableDiskCache: profile.enableRpi && profile.enableDiskCache,
+    transferRetries: String(profile.transferRetries ?? 3),
+    parallelThreads: String(profile.parallelThreads ?? 2),
   };
 }
 
@@ -99,6 +103,8 @@ export function ServersDialog({ onClose, onChanged }: ServersDialogProps) {
         defaultDirectory: form.defaultDirectory.trim() || "/",
         enableRpi: form.enableRpi,
         enableDiskCache: form.enableRpi && form.enableDiskCache,
+        transferRetries: Math.min(20, Math.max(0, Number(form.transferRetries) || 0)),
+        parallelThreads: Math.min(6, Math.max(1, Number(form.parallelThreads) || 1)),
       });
       await load(profile.name);
       onChanged();
@@ -259,6 +265,25 @@ export function ServersDialog({ onClose, onChanged }: ServersDialogProps) {
                     className="input font-mono"
                   />
                 </Field>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Max retries for resumable upload/download">
+                    <input
+                      value={form.transferRetries}
+                      onChange={(event) => setForm({ ...form, transferRetries: event.target.value.replace(/\D/g, "") })}
+                      inputMode="numeric"
+                      className="input w-32 font-mono"
+                    />
+                  </Field>
+                  <Field label="Parallel download threads">
+                    <input
+                      value={form.parallelThreads}
+                      onChange={(event) => setForm({ ...form, parallelThreads: event.target.value.replace(/\D/g, "") })}
+                      inputMode="numeric"
+                      className="input w-32 font-mono"
+                    />
+                  </Field>
+                </div>
 
                 <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
                   <Check

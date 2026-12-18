@@ -2004,6 +2004,8 @@ namespace HttpServer
                 json_object_object_add(item, "defaultDirectory", json_object_new_string(setting.default_directory));
                 json_object_object_add(item, "enableRpi", json_object_new_boolean(setting.enable_rpi));
                 json_object_object_add(item, "enableDiskCache", json_object_new_boolean(setting.enable_disk_cache));
+                json_object_object_add(item, "transferRetries", json_object_new_int(setting.transfer_retries));
+                json_object_object_add(item, "parallelThreads", json_object_new_int(setting.parallel_download_threads));
 
                 uint32_t capabilities = 0;
                 if (strlen(setting.server) > 0)
@@ -2097,6 +2099,20 @@ namespace HttpServer
             json_object *cache_obj = json_object_object_get(jobj, "enableDiskCache");
             if (cache_obj != nullptr)
                 setting.enable_disk_cache = json_object_get_boolean(cache_obj) != 0;
+
+            json_object *num_obj = json_object_object_get(jobj, "transferRetries");
+            if (num_obj != nullptr)
+            {
+                int retries = json_object_get_int(num_obj);
+                setting.transfer_retries = retries < 0 ? 0 : (retries > 20 ? 20 : retries);
+            }
+
+            num_obj = json_object_object_get(jobj, "parallelThreads");
+            if (num_obj != nullptr)
+            {
+                int threads = json_object_get_int(num_obj);
+                setting.parallel_download_threads = threads < 1 ? 1 : (threads > MAX_PARALLEL_DOWNLOAD_THREADS ? MAX_PARALLEL_DOWNLOAD_THREADS : threads);
+            }
 
             CONFIG::SetClientType(&setting);
             CONFIG::SaveSiteConfig(name);

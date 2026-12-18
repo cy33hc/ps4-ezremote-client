@@ -401,6 +401,22 @@ namespace CONFIG
             setting.enable_disk_cache = ReadBool(sites[i].c_str(), CONFIG_REMOTE_ENABLE_DISK_CACHE, false);
             WriteBool(sites[i].c_str(), CONFIG_REMOTE_ENABLE_DISK_CACHE, setting.enable_disk_cache);
 
+            // Per-server transfer tuning. A site that never set its own
+            // values inherits the global defaults, then keeps them.
+            setting.transfer_retries = ReadInt(sites[i].c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, transfer_retries);
+            if (setting.transfer_retries < 0)
+                setting.transfer_retries = 0;
+            else if (setting.transfer_retries > 20)
+                setting.transfer_retries = 20;
+            WriteInt(sites[i].c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, setting.transfer_retries);
+
+            setting.parallel_download_threads = ReadInt(sites[i].c_str(), CONFIG_REMOTE_PARALLEL_THREADS, parallel_download_threads);
+            if (setting.parallel_download_threads < 1)
+                setting.parallel_download_threads = 1;
+            else if (setting.parallel_download_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+                setting.parallel_download_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+            WriteInt(sites[i].c_str(), CONFIG_REMOTE_PARALLEL_THREADS, setting.parallel_download_threads);
+
             sprintf(setting.http_server_type, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, HTTP_SERVER_APACHE));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting.http_server_type);
 
@@ -501,6 +517,8 @@ namespace CONFIG
         WriteBool(last_site, CONFIG_REMOTE_ENABLE_DISK_CACHE, remote_settings->enable_disk_cache);
         WriteString(last_site, CONFIG_REMOTE_HTTP_SERVER_TYPE, remote_settings->http_server_type);
         WriteString(last_site, CONFIG_REMOTE_DEFAULT_DIRECTORY, remote_settings->default_directory);
+        WriteInt(last_site, CONFIG_REMOTE_TRANSFER_RETRIES, remote_settings->transfer_retries);
+        WriteInt(last_site, CONFIG_REMOTE_PARALLEL_THREADS, remote_settings->parallel_download_threads);
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
         
         std::string encrypted_token;
@@ -549,6 +567,8 @@ namespace CONFIG
         WriteBool(site.c_str(), CONFIG_REMOTE_ENABLE_DISK_CACHE, setting->enable_disk_cache);
         WriteString(site.c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting->http_server_type);
         WriteString(site.c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, setting->default_directory);
+        WriteInt(site.c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, setting->transfer_retries);
+        WriteInt(site.c_str(), CONFIG_REMOTE_PARALLEL_THREADS, setting->parallel_download_threads);
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();

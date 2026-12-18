@@ -170,6 +170,10 @@ export interface ServerProfile {
   defaultDirectory: string;
   enableRpi: boolean;
   enableDiskCache: boolean;
+  /** Extra attempts after the first for this server's resumable transfers. */
+  transferRetries: number;
+  /** Connections used for this server's parallel downloads. */
+  parallelThreads: number;
   /** RemoteClient::SupportedActions() bitmask for this profile. */
   supportedActions: number;
 }
@@ -191,6 +195,9 @@ export interface ServerInput {
   defaultDirectory: string;
   enableRpi: boolean;
   enableDiskCache: boolean;
+  /** Omitted to keep the stored values. */
+  transferRetries?: number;
+  parallelThreads?: number;
 }
 
 export async function listServers(): Promise<ServerList> {

@@ -1,0 +1,64 @@
+[1mdiff --git a/source/windows.cpp b/source/windows.cpp[m
+[1mindex 9c65000..609b4cf 100644[m
+[1m--- a/source/windows.cpp[m
+[1m+++ b/source/windows.cpp[m
+[36m@@ -2319,6 +2319,13 @@[m [mnamespace Windows[m
+     {[m
+         if (show_settings)[m
+         {[m
+[32m+[m[32m            // The retry/thread fields below edit the selected server's[m
+[32m+[m[32m            // profile, so keep the edit buffers in sync with it. The browser[m
+[32m+[m[32m            // UI is not drawn while the IME dialog is open, so this cannot[m
+[32m+[m[32m            // clobber input in progress.[m
+[32m+[m[32m            sprintf(txt_transfer_retries, "%d", remote_settings->transfer_retries);[m
+[32m+[m[32m            sprintf(txt_parallel_threads, "%d", remote_settings->parallel_download_threads);[m
+[32m+[m
+             ImGuiIO &io = ImGui::GetIO();[m
+             (void)io;[m
+             ImGuiStyle *style = &ImGui::GetStyle();[m
+[36m@@ -2327,7 +2334,8 @@[m [mnamespace Windows[m
+             SetModalMode(true);[m
+             ImGui::OpenPopup(lang_strings[STR_SETTINGS]);[m
+ [m
+[31m-            ImGui::SetNextWindowPos(ImVec2(1050, 80));[m
+[32m+[m[32m            // 60px higher than the old position so the taller dialog still fits.[m
+[32m+[m[32m            ImGui::SetNextWindowPos(ImVec2(1050, 20));[m
+             ImGui::SetNextWindowSizeConstraints(ImVec2(850, 80), ImVec2(850, 1000), NULL, NULL);[m
+             if (ImGui::BeginPopupModal(lang_strings[STR_SETTINGS], NULL, ImGuiWindowFlags_AlwaysAutoResize))[m
+             {[m
+[36m@@ -2446,6 +2454,12 @@[m [mnamespace Windows[m
+                 }[m
+                 ImGui::PopStyleVar();[m
+ [m
+[32m+[m[32m                // Per-server transfer settings for the selected site.[m
+[32m+[m[32m                char site_header[96];[m
+[32m+[m[32m                sprintf(site_header, "%s (%s)", lang_strings[STR_SERVER], remote_settings->site_name);[m
+[32m+[m[32m                ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", site_header);[m
+[32m+[m[32m                ImGui::Separator();[m
+[32m+[m
+                 field_size = ImGui::CalcTextSize(lang_strings[STR_RETRIES]);[m
+                 width = field_size.x + 45;[m
+                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 15);[m
+[36m@@ -3450,8 +3464,9 @@[m [mnamespace Windows[m
+                 retries = 0;[m
+             if (retries > 20)[m
+                 retries = 20;[m
+[31m-            transfer_retries = retries;[m
+[32m+[m[32m            remote_settings->transfer_retries = retries;[m
+             sprintf(txt_transfer_retries, "%d", retries);[m
+[32m+[m[32m            CONFIG::SaveConfig();[m
+         }[m
+     }[m
+ [m
+[36m@@ -3464,9 +3479,10 @@[m [mnamespace Windows[m
+                 threads = 1;[m
+             if (threads > MAX_PARALLEL_DOWNLOAD_THREADS)[m
+                 threads = MAX_PARALLEL_DOWNLOAD_THREADS;[m
+[31m-            parallel_download_threads = threads;[m
+[32m+[m[32m            remote_settings->parallel_download_threads = threads;[m
+             // Show the clamped value so the button label stays truthful.[m
+             sprintf(txt_parallel_threads, "%d", threads);[m
+[32m+[m[32m            CONFIG::SaveConfig();[m
+         }[m
+     }[m
+ [m

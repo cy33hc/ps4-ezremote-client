@@ -74,6 +74,8 @@
 #define CONFIG_REMOTE_HTTP_SERVER_TYPE "remote_server_http_server_type"
 #define CONFIG_REMOTE_DEFAULT_DIRECTORY "remote_server_default_directory"
 #define CONFIG_REMOTE_ENABLE_DISK_CACHE "remote_server_enable_disk_cache"
+#define CONFIG_REMOTE_TRANSFER_RETRIES "remote_server_transfer_retries"
+#define CONFIG_REMOTE_PARALLEL_THREADS "remote_server_parallel_download_threads"
 
 #define CONFIG_ALLDEBRID_API_KEY "alldebrid_api_key"
 #define CONFIG_REALDEBRID_API_KEY "realdebrid_api_key"
@@ -96,6 +98,7 @@
 
 #define CONFIG_LANGUAGE "language"
 #define CONFIG_RESUME_FILE_SIZE "resume_file_size"
+// Default transfers per server; a site without its own keys inherits these.
 #define CONFIG_TRANSFER_RETRIES "transfer_retries"
 #define CONFIG_PARALLEL_DOWNLOAD_THREADS "parallel_download_threads"
 // Transfers larger than this go through the resumable .part pipeline; the
@@ -153,6 +156,9 @@ struct RemoteSettings
     GoogleAccountInfo gg_account;
     char default_directory[256];
     bool enable_disk_cache;
+    // Per-server transfer tuning; clamped on load, so always in range.
+    int transfer_retries;
+    int parallel_download_threads;
 };
 
 struct PackageUrlInfo
@@ -192,6 +198,9 @@ extern int max_edit_file_size;
 // Transfers above this size download/upload through a .part file that is
 // resumed after a failure; retries count extra attempts after the first.
 extern int resume_file_size;
+// Defaults for servers that do not carry their own transfer_retries /
+// parallel_download_threads yet; the per-server values in RemoteSettings are
+// what the transfer paths use.
 extern int transfer_retries;
 extern int parallel_download_threads;
 extern unsigned char cipher_key[32];

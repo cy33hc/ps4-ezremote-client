@@ -2319,6 +2319,13 @@ namespace Windows
     {
         if (show_settings)
         {
+            // The retry/thread fields below edit the selected server's
+            // profile, so keep the edit buffers in sync with it. The browser
+            // UI is not drawn while the IME dialog is open, so this cannot
+            // clobber input in progress.
+            sprintf(txt_transfer_retries, "%d", remote_settings->transfer_retries);
+            sprintf(txt_parallel_threads, "%d", remote_settings->parallel_download_threads);
+
             ImGuiIO &io = ImGui::GetIO();
             (void)io;
             ImGuiStyle *style = &ImGui::GetStyle();
@@ -2327,8 +2334,9 @@ namespace Windows
             SetModalMode(true);
             ImGui::OpenPopup(lang_strings[STR_SETTINGS]);
 
-            ImGui::SetNextWindowPos(ImVec2(1050, 80));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(850, 80), ImVec2(850, 1000), NULL, NULL);
+            // 60px higher than the old position so the taller dialog still fits.
+            ImGui::SetNextWindowPos(ImVec2(1050, 50));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(850, 50), ImVec2(850, 1050), NULL, NULL);
             if (ImGui::BeginPopupModal(lang_strings[STR_SETTINGS], NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 char id[192];
@@ -2445,6 +2453,12 @@ namespace Windows
                     gui_mode = GUI_MODE_IME;
                 }
                 ImGui::PopStyleVar();
+
+                // Per-server transfer settings for the selected site.
+                char site_header[96];
+                sprintf(site_header, "%s (%s)", lang_strings[STR_SERVER], remote_settings->site_name);
+                ImGui::TextColored(colors[ImGuiCol_ButtonHovered], "%s", site_header);
+                ImGui::Separator();
 
                 field_size = ImGui::CalcTextSize(lang_strings[STR_RETRIES]);
                 width = field_size.x + 45;
@@ -3450,8 +3464,9 @@ namespace Windows
                 retries = 0;
             if (retries > 20)
                 retries = 20;
-            transfer_retries = retries;
+            remote_settings->transfer_retries = retries;
             sprintf(txt_transfer_retries, "%d", retries);
+            CONFIG::SaveConfig();
         }
     }
 
@@ -3464,9 +3479,10 @@ namespace Windows
                 threads = 1;
             if (threads > MAX_PARALLEL_DOWNLOAD_THREADS)
                 threads = MAX_PARALLEL_DOWNLOAD_THREADS;
-            parallel_download_threads = threads;
+            remote_settings->parallel_download_threads = threads;
             // Show the clamped value so the button label stays truthful.
             sprintf(txt_parallel_threads, "%d", threads);
+            CONFIG::SaveConfig();
         }
     }
 

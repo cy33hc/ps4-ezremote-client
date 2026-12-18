@@ -102,6 +102,7 @@ namespace Actions
         char error[256];      // first failure reason, for the status message
         int file;             // shared part-file handle, opened by the caller
         int state_file;       // shared progress sidecar handle, -1 when absent
+        int retries;          // extra attempts per chunk, from the server profile
     };
 
     struct ParallelPendingChunk
@@ -523,7 +524,8 @@ namespace Actions
         RemoteClient *client = RemotePool::CurrentClient();
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
-        int attempts = transfer_retries + 1;
+        const int retries = remote_settings->transfer_retries;
+        int attempts = retries + 1;
 
         int64_t existing_part = FS::GetSize(part);
         if (existing_part > 0 && (uint64_t)existing_part < total_size)
@@ -568,7 +570,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, retries);
                 sceKernelUsleep(1000000);
             }
         }
@@ -679,7 +681,7 @@ namespace Actions
         FtpXferCallbackGuard xfercb_guard(client);
 
         const uint64_t chunk_size = PARALLEL_DOWNLOAD_CHUNK_SIZE;
-        const int attempts = transfer_retries + 1;
+        const int attempts = job->retries + 1;
         char *buffer = nullptr; // allocated per chunk; handed to the queue when published
 
         while (!Activities::Stopped() && !parallel_abort)
@@ -733,7 +735,7 @@ namespace Actions
                                  (unsigned long long)index, (unsigned long long)offset, client->LastResponse());
                 if (attempt + 1 < attempts)
                 {
-                    ParallelSetRetryMessage(job, attempt + 1, transfer_retries);
+                    ParallelSetRetryMessage(job, attempt + 1, job->retries);
                     sceKernelUsleep(1000000);
                 }
             }
@@ -889,7 +891,7 @@ namespace Actions
         std::string state = part + ".state";
         parallel_error[0] = '\0';
 
-        int num_threads = parallel_download_threads;
+        int num_threads = remote_settings->parallel_download_threads;
         if (num_threads < 1)
             num_threads = 1;
         if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
@@ -994,6 +996,7 @@ namespace Actions
         job.error[0] = '\0';
         job.file = part_file;
         job.state_file = state_file;
+        job.retries = remote_settings->transfer_retries;
 
         // One writer lands the queued chunks in order; the workers claim and
         // fetch chunks out of order and publish them to the queue. A worker
@@ -1066,7 +1069,8 @@ namespace Actions
     {
         RemoteClient *client = RemotePool::CurrentClient();
         std::string part = PartialPath(dest);
-        int attempts = transfer_retries + 1;
+        const int retries = remote_settings->transfer_retries;
+        int attempts = retries + 1;
         Activities::MessageCurrent("");
 
         for (int attempt = 0; attempt < attempts; attempt++)
@@ -1124,7 +1128,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, retries);
                 sceKernelUsleep(1000000);
             }
         }
@@ -1425,7 +1429,7 @@ namespace Actions
             if (total_size > (uint64_t)resume_file_size && total_size > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
             {
-                if (parallel_download_threads > 1)
+                if (remote_settings->parallel_download_threads > 1)
                     return DownloadFileParallel(src, dest, total_size);
                 return DownloadFileResumable(src, dest, total_size);
             }
