@@ -713,6 +713,16 @@ namespace HttpServer
         return total;
     }
 
+    // Extra attempts after the first for a copy job's site; the per-server
+    // setting now lives in the site section, with the global as fallback.
+    static int SiteTransferRetries(const std::string &site)
+    {
+        std::map<std::string, RemoteSettings>::iterator it = site_settings.find(site);
+        if (it != site_settings.end())
+            return it->second.transfer_retries;
+        return transfer_retries;
+    }
+
     static bool CopyLocalToRemote(RemoteClient *client, const CopyJob *job, const std::string &src,
                                   const std::string &dest, uint64_t *loaded, std::string *failed)
     {
@@ -763,7 +773,7 @@ namespace HttpServer
             // Same resumable path as the native UI: upload through a remote
             // .part file, retrying from where the last attempt stopped.
             client->SetTotalBytes((uint64_t) size);
-            put_result = Actions::UploadFileResumable(client, src.c_str(), dest.c_str(), (uint64_t) size);
+            put_result = Actions::UploadFileResumable(client, src.c_str(), dest.c_str(), (uint64_t) size, SiteTransferRetries(job->site));
         }
         else
             put_result = client->Put(src, dest);
@@ -880,7 +890,7 @@ namespace HttpServer
         if (size > 0 && size > (uint64_t)resume_file_size && client->SupportsRange(src))
         {
             SetTransferLive(job->id, client, *loaded, true);
-            int ret = Actions::DownloadFileResumable(client, src.c_str(), dest.c_str(), size);
+            int ret = Actions::DownloadFileResumable(client, src.c_str(), dest.c_str(), size, SiteTransferRetries(job->site));
             SetTransferLive(job->id, nullptr, *loaded, false);
 
             // Some clients report success after an aborted transfer, so the
@@ -2040,6 +2050,8 @@ namespace HttpServer
                 json_object_object_add(item, "defaultDirectory", json_object_new_string(setting.default_directory));
                 json_object_object_add(item, "enableRpi", json_object_new_boolean(setting.enable_rpi));
                 json_object_object_add(item, "enableDiskCache", json_object_new_boolean(setting.enable_disk_cache));
+                json_object_object_add(item, "transferRetries", json_object_new_int(setting.transfer_retries));
+                json_object_object_add(item, "parallelDownloadThreads", json_object_new_int(setting.parallel_download_threads));
 
                 uint32_t capabilities = 0;
                 if (strlen(setting.server) > 0)
@@ -2133,6 +2145,20 @@ namespace HttpServer
             json_object *cache_obj = json_object_object_get(jobj, "enableDiskCache");
             if (cache_obj != nullptr)
                 setting.enable_disk_cache = json_object_get_boolean(cache_obj) != 0;
+
+            json_object *num_obj = json_object_object_get(jobj, "transferRetries");
+            if (num_obj != nullptr)
+            {
+                int retries = json_object_get_int(num_obj);
+                setting.transfer_retries = retries < 0 ? 0 : (retries > 20 ? 20 : retries);
+            }
+
+            num_obj = json_object_object_get(jobj, "parallelDownloadThreads");
+            if (num_obj != nullptr)
+            {
+                int threads = json_object_get_int(num_obj);
+                setting.parallel_download_threads = threads < 1 ? 1 : (threads > MAX_PARALLEL_DOWNLOAD_THREADS ? MAX_PARALLEL_DOWNLOAD_THREADS : threads);
+            }
 
             CONFIG::SetClientType(&setting);
             CONFIG::SaveSiteConfig(name);
@@ -3325,7 +3351,6 @@ namespace HttpServer
             json_object_object_add(result, "webSessionTimeout", json_object_new_int(web_session_timeout));
             json_object_object_add(result, "minimumBackgroundFileSize", json_object_new_int64((int64_t)minimum_backgrond_file_size));
             json_object_object_add(result, "resumeFileSize", json_object_new_int64((int64_t)resume_file_size));
-            json_object_object_add(result, "transferRetries", json_object_new_int(transfer_retries));
             json_object_object_add(result, "headlessMode", json_object_new_boolean(headless_enabled));
             json_object_object_add(result, "httpServerPort", json_object_new_int(http_server_port));
             json_object_object_add(result, "compressedFilePath", json_object_new_string(compressed_file_path));
@@ -3416,13 +3441,6 @@ namespace HttpServer
             {
                 int64_t size = json_object_get_int64(num_obj);
                 resume_file_size = size < 0 ? DEFAULT_RESUME_FILE_SIZE : (int)size;
-            }
-
-            num_obj = json_object_object_get(jobj, "transferRetries");
-            if (num_obj != nullptr)
-            {
-                int retries = json_object_get_int(num_obj);
-                transfer_retries = retries < 0 ? DEFAULT_TRANSFER_RETRIES : (retries > 20 ? 20 : retries);
             }
 
             num_obj = json_object_object_get(jobj, "httpServerPort");

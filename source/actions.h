@@ -127,9 +127,10 @@ namespace Actions
     // server's copy jobs. Downloads land in "<dest>.part" and resume from its
     // current size; uploads resume onto a remote "<dest>.part" when the client
     // accepts offset writes. The client is passed in so web jobs can use their
-    // own pooled connection instead of the browsing client.
-    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size);
-    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size);
+    // own pooled connection instead of the browsing client. retries is the
+    // server's per-site transfer_retries (extra attempts after the first).
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries);
+    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries);
     int DownloadAndInstallPkg(const std::string &filename, pkg_header *header, RemoteClient *client);
     int DownloadAndInstallPkg(const std::string &filename, pkg_header *header);
     int DownloadAndInstallPkg(RemoteClient *client, const std::string &path, pkg_header *header);

@@ -772,11 +772,13 @@ export default function App() {
 
   const uploadFiles = async (files: FileList) => {
     const chunkSize = 4 * 1024 * 1024;
-    // Extra attempts per chunk, mirroring the console's transferRetries setting.
+    // Extra attempts per chunk, mirroring the active site's transferRetries
+    // setting, which is stored per server.
     let maxRetries = 3;
     try {
-      const loaded = await api.getSettings();
-      if (Number.isFinite(loaded.transferRetries)) maxRetries = loaded.transferRetries;
+      const servers = await api.listServers();
+      const active = servers.sites.find((site) => site.name === servers.active);
+      if (active && Number.isFinite(active.transferRetries)) maxRetries = active.transferRetries;
     } catch {
       // Keep the default.
     }

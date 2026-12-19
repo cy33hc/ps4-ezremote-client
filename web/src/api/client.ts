@@ -170,6 +170,10 @@ export interface ServerProfile {
   defaultDirectory: string;
   enableRpi: boolean;
   enableDiskCache: boolean;
+  /** Extra attempts after the first for this server's resumable transfers. */
+  transferRetries: number;
+  /** Worker threads for this server's parallel downloads. */
+  parallelDownloadThreads: number;
   /** RemoteClient::SupportedActions() bitmask for this profile. */
   supportedActions: number;
 }
@@ -191,6 +195,9 @@ export interface ServerInput {
   defaultDirectory: string;
   enableRpi: boolean;
   enableDiskCache: boolean;
+  /** Omitted to keep the stored per-server values. */
+  transferRetries?: number;
+  parallelDownloadThreads?: number;
 }
 
 export async function listServers(): Promise<ServerList> {
@@ -272,8 +279,6 @@ export interface Settings {
   minimumBackgroundFileSize: number;
   /** Transfers larger than this resume through a .part file (bytes). */
   resumeFileSize: number;
-  /** Extra attempts after the first for resumable transfers. */
-  transferRetries: number;
   headlessMode: boolean;
   httpServerPort: number;
   compressedFilePath: string;

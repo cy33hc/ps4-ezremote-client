@@ -74,6 +74,8 @@
 #define CONFIG_REMOTE_HTTP_SERVER_TYPE "remote_server_http_server_type"
 #define CONFIG_REMOTE_DEFAULT_DIRECTORY "remote_server_default_directory"
 #define CONFIG_REMOTE_ENABLE_DISK_CACHE "remote_server_enable_disk_cache"
+#define CONFIG_REMOTE_TRANSFER_RETRIES "remote_server_transfer_retries"
+#define CONFIG_REMOTE_PARALLEL_DOWNLOAD_THREADS "remote_server_parallel_download_threads"
 
 #define CONFIG_ALLDEBRID_API_KEY "alldebrid_api_key"
 #define CONFIG_REALDEBRID_API_KEY "realdebrid_api_key"
@@ -153,6 +155,11 @@ struct RemoteSettings
     GoogleAccountInfo gg_account;
     char default_directory[256];
     bool enable_disk_cache;
+    // Extra attempts after the first for resumable transfers of this server,
+    // and the worker count for its parallel downloads. Seeded from the
+    // [Global] defaults when the site section has no value yet.
+    int transfer_retries;
+    int parallel_download_threads;
 };
 
 struct PackageUrlInfo
@@ -191,9 +198,12 @@ extern bool auto_delete_tmp_pkg;
 extern int max_edit_file_size;
 // Transfers above this size download/upload through a .part file that is
 // resumed after a failure; retries count extra attempts after the first.
+// transfer_retries and parallel_download_threads are per-server now; the
+// globals remain as the defaults that seed each site's values.
 extern int resume_file_size;
 extern int transfer_retries;
-// Worker threads for parallel partitioned downloads (1..MAX_PARALLEL_DOWNLOAD_THREADS).
+// Worker threads for parallel partitioned downloads (1..MAX_PARALLEL_DOWNLOAD_THREADS);
+// default that seeds each site's parallel_download_threads.
 extern int parallel_download_threads;
 extern unsigned char cipher_key[32];
 extern unsigned char cipher_iv[16];

@@ -90,6 +90,7 @@ namespace Actions
         uint64_t activity_id; // the job's activity: progress and cancel checks
         int part_fd;       // shared part-file descriptor
         int state_fd;      // shared progress sidecar descriptor, -1 when absent
+        int retries;       // extra attempts after the first, from the site settings
     };
 
     // One worker per partition. resume_at is the first byte still missing in
@@ -787,7 +788,7 @@ namespace Actions
             return;
         }
 
-        const int attempts = transfer_retries + 1;
+        const int attempts = job->retries + 1;
         uint64_t next_offset = arg->resume_at;
         bool streamed = false;
 
@@ -823,7 +824,7 @@ namespace Actions
                              arg->index, (unsigned long long)next_offset, client->LastResponse());
             if (attempt + 1 < attempts)
             {
-                ParallelSetRetryMessage(job, attempt + 1, transfer_retries);
+                ParallelSetRetryMessage(job, attempt + 1, job->retries);
                 sceKernelUsleep(1000000);
             }
 
@@ -955,9 +956,10 @@ namespace Actions
         return nullptr;
     }
 
-    // Downloads total_size bytes into "<dest>.part" through parallel_download_threads
-    // partitioned range streams. The part file and its ".state" sidecar survive
-    // failures and cancellations so the next run resumes per partition.
+    // Downloads total_size bytes into "<dest>.part" through the active site's
+    // parallel_download_threads partitioned range streams. The part file and
+    // its ".state" sidecar survive failures and cancellations so the next run
+    // resumes per partition.
     static int DownloadFileParallel(const char *src, const char *dest, uint64_t total_size)
     {
         std::string dest_path = dest;
@@ -965,11 +967,17 @@ namespace Actions
         std::string state_path = part + ".state";
         parallel_error[0] = '\0';
 
-        int num_threads = parallel_download_threads;
+        int num_threads = remote_settings->parallel_download_threads;
         if (num_threads < 1)
             num_threads = 1;
         if (num_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
             num_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+
+        int retries = remote_settings->transfer_retries;
+        if (retries < 0)
+            retries = 0;
+        else if (retries > 20)
+            retries = 20;
 
         const uint64_t part_size = (total_size + (uint64_t)num_threads - 1) / (uint64_t)num_threads;
 
@@ -1055,7 +1063,7 @@ namespace Actions
             {
                 // The filesystem would not hold a new file. Fall back to the
                 // single-stream resumable download.
-                return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size);
+                return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size, retries);
             }
 
             // Write the zeroed state file.
@@ -1109,6 +1117,7 @@ namespace Actions
         job.activity_id = Activities::CurrentId();
         job.part_fd = part_fd;
         job.state_fd = state_fd;
+        job.retries = retries;
 
         ParallelReportProgress(&job);
 
@@ -1127,7 +1136,7 @@ namespace Actions
                 FS::Close(state_fd);
             FS::Rm(state_path);
             FS::Rm(part);
-            return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size);
+            return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size, retries);
         }
 
         ParallelPartArg args[MAX_PARALLEL_DOWNLOAD_THREADS];
@@ -1187,12 +1196,17 @@ namespace Actions
     // Downloads into "<dest>.part" and resumes from its current size when a
     // previous attempt was interrupted. The partial file is kept on failure.
     // The client is a parameter so the web server can pass its own pooled
-    // connection; the native UI passes RemotePool::CurrentClient().
-    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size)
+    // connection; the native UI passes RemotePool::CurrentClient(). retries is
+    // the source server's per-site transfer_retries setting.
+    int DownloadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries)
     {
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
-        int attempts = transfer_retries + 1;
+        if (retries < 0)
+            retries = 0;
+        else if (retries > 20)
+            retries = 20;
+        int attempts = retries + 1;
 
         int64_t existing_part = FS::GetSize(part);
         if (existing_part > 0 && (uint64_t)existing_part < total_size)
@@ -1237,7 +1251,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, retries);
                 sceKernelUsleep(1000000);
             }
         }
@@ -1247,11 +1261,16 @@ namespace Actions
 
     // Uploads through "<dest>.part" and resumes from the remote temporary
     // file's current size when the client supports offset writes. The partial
-    // remote file is kept on failure.
-    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size)
+    // remote file is kept on failure. retries is the target server's
+    // per-site transfer_retries setting.
+    int UploadFileResumable(RemoteClient *client, const char *src, const char *dest, uint64_t total_size, int retries)
     {
         std::string part = PartialPath(dest);
-        int attempts = transfer_retries + 1;
+        if (retries < 0)
+            retries = 0;
+        else if (retries > 20)
+            retries = 20;
+        int attempts = retries + 1;
         Activities::MessageCurrent("");
 
         for (int attempt = 0; attempt < attempts; attempt++)
@@ -1309,7 +1328,7 @@ namespace Actions
 
             if (attempt + 1 < attempts)
             {
-                SetRetryMessage(attempt + 1, transfer_retries);
+                SetRetryMessage(attempt + 1, retries);
                 sceKernelUsleep(1000000);
             }
         }
@@ -1353,7 +1372,7 @@ namespace Actions
             int64_t local_size = FS::GetSize(src);
             if (local_size > (int64_t)resume_file_size &&
                 RemotePool::CurrentClient()->SupportsResumeUpload(dest))
-                return UploadFileResumable(RemotePool::CurrentClient(), src, dest, (uint64_t)local_size);
+                return UploadFileResumable(RemotePool::CurrentClient(), src, dest, (uint64_t)local_size, remote_settings->transfer_retries);
 
             return RemotePool::CurrentClient()->Put(src, dest);
         }
@@ -1610,9 +1629,9 @@ namespace Actions
             if (total_size > (uint64_t)resume_file_size && total_size > 0 &&
                 RemotePool::CurrentClient()->SupportsRange(src))
             {
-                if (parallel_download_threads > 1)
+                if (remote_settings->parallel_download_threads > 1)
                     return DownloadFileParallel(src, dest, total_size);
-                return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size);
+                return DownloadFileResumable(RemotePool::CurrentClient(), src, dest, total_size, remote_settings->transfer_retries);
             }
             return RemotePool::CurrentClient()->Get(dest, src);
         }

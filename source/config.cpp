@@ -407,6 +407,23 @@ namespace CONFIG
             sprintf(setting.default_directory, "%s", ReadString(sites[i].c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, "/"));
             WriteString(sites[i].c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, setting.default_directory);
 
+            // Per-server transfer tuning. A missing key seeds from the global
+            // default, so existing configs keep the behaviour they had before
+            // the setting moved into the site section.
+            setting.transfer_retries = ReadInt(sites[i].c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, transfer_retries);
+            if (setting.transfer_retries < 0)
+                setting.transfer_retries = 0;
+            else if (setting.transfer_retries > 20)
+                setting.transfer_retries = 20;
+            WriteInt(sites[i].c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, setting.transfer_retries);
+
+            setting.parallel_download_threads = ReadInt(sites[i].c_str(), CONFIG_REMOTE_PARALLEL_DOWNLOAD_THREADS, parallel_download_threads);
+            if (setting.parallel_download_threads < 1)
+                setting.parallel_download_threads = 1;
+            else if (setting.parallel_download_threads > MAX_PARALLEL_DOWNLOAD_THREADS)
+                setting.parallel_download_threads = MAX_PARALLEL_DOWNLOAD_THREADS;
+            WriteInt(sites[i].c_str(), CONFIG_REMOTE_PARALLEL_DOWNLOAD_THREADS, setting.parallel_download_threads);
+
             // Token Expiry
             setting.gg_account.token_expiry = ReadLong(sites[i].c_str(), CONFIG_GOOGLE_TOKEN_EXPIRY, 0);
             WriteLong(sites[i].c_str(), CONFIG_GOOGLE_TOKEN_EXPIRY, setting.gg_account.token_expiry);
@@ -501,6 +518,8 @@ namespace CONFIG
         WriteBool(last_site, CONFIG_REMOTE_ENABLE_DISK_CACHE, remote_settings->enable_disk_cache);
         WriteString(last_site, CONFIG_REMOTE_HTTP_SERVER_TYPE, remote_settings->http_server_type);
         WriteString(last_site, CONFIG_REMOTE_DEFAULT_DIRECTORY, remote_settings->default_directory);
+        WriteInt(last_site, CONFIG_REMOTE_TRANSFER_RETRIES, remote_settings->transfer_retries);
+        WriteInt(last_site, CONFIG_REMOTE_PARALLEL_DOWNLOAD_THREADS, remote_settings->parallel_download_threads);
         WriteString(CONFIG_GLOBAL, CONFIG_LAST_SITE, last_site);
         
         std::string encrypted_token;
@@ -549,6 +568,8 @@ namespace CONFIG
         WriteBool(site.c_str(), CONFIG_REMOTE_ENABLE_DISK_CACHE, setting->enable_disk_cache);
         WriteString(site.c_str(), CONFIG_REMOTE_HTTP_SERVER_TYPE, setting->http_server_type);
         WriteString(site.c_str(), CONFIG_REMOTE_DEFAULT_DIRECTORY, setting->default_directory);
+        WriteInt(site.c_str(), CONFIG_REMOTE_TRANSFER_RETRIES, setting->transfer_retries);
+        WriteInt(site.c_str(), CONFIG_REMOTE_PARALLEL_DOWNLOAD_THREADS, setting->parallel_download_threads);
 
         WriteIniFile(CONFIG_INI_FILE);
         CloseIniFile();
