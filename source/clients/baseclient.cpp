@@ -578,6 +578,83 @@ int BaseClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
     return 0;
 }
 
+int BaseClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+    if (size == 0)
+        return 1;
+
+    char range_header[64];
+    snprintf(range_header, sizeof(range_header), "bytes=%llu-%llu",
+             (unsigned long long)offset, (unsigned long long)(offset + size - 1));
+    Headers headers = {{"Range", range_header}};
+    SetCookies(headers);
+
+    uint64_t received = 0;
+    bool can_serve = true;
+
+    /* One streaming request for the whole range: each received block is
+     * forwarded to the callback as it arrives, so a large range is never
+     * buffered in memory. Blocking inside the callback throttles the
+     * connection instead (backpressure). */
+    auto res = client->Get(GetFullPath(path), headers,
+                           [&](const httplib::Response &response)
+                           {
+                               if (response.status == 206)
+                               {
+                                   /* Make sure the server returned the range we asked for */
+                                   std::string content_range = response.get_header_value("Content-Range");
+                                   unsigned long long start = 0, end = 0;
+                                   if (sscanf(content_range.c_str(), "bytes %llu-%llu", &start, &end) == 2 && start != offset)
+                                   {
+                                       can_serve = false;
+                                       return false;
+                                   }
+                               }
+                               else if (offset != 0)
+                               {
+                                   /* The server ignored the Range header and sent the file from
+                                    * the start, so a non-zero offset cannot be served from it. */
+                                   can_serve = false;
+                                   return false;
+                               }
+                               return true;
+                           },
+                           [&](const char *data, size_t data_length)
+                           {
+                               if (!can_serve || Activities::Stopped())
+                                   return false;
+
+                               /* Clip to the requested range: a server that
+                                * overruns it must not push bytes past the end
+                                * into the callback. */
+                               uint64_t take = MIN((uint64_t)data_length, size - received);
+                               if (take == 0)
+                                   return false;
+
+                               if (cb(ctx, data, take) != (int)take)
+                               {
+                                   /* The consumer aborted the transfer. */
+                                   can_serve = false;
+                                   return false;
+                               }
+                               received += take;
+                               AddTransferredBytes(take);
+
+                               /* Stop as soon as the requested range has been received */
+                               return received < size;
+                           });
+
+    if (received == size)
+        return 1;
+
+    if (!res)
+        sprintf(this->response, "%s", httplib::to_string(res.error()).c_str());
+    else
+        sprintf(this->response, "%s", lang_strings[STR_FAIL_DOWNLOAD_MSG]);
+
+    return 0;
+}
+
 void BaseClient::SetClientPathEncoding(bool enabled)
 {
     this->client->set_url_encode(enabled);

@@ -27,6 +27,10 @@ public:
     int GetRange(const std::string &path, DataSink &sink, uint64_t size, uint64_t offset);
     int GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset);
     int GetRange(void *fp, DataSink &sink, uint64_t size, uint64_t offset);
+    // Streams [offset, offset + size) of path through cb as the bytes arrive,
+    // over one connection. Subclasses with custom URL resolution (e.g. GitHub
+    // release assets) override this and delegate to their asset client.
+    int GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb);
     int Put(const std::string &inputfile, const std::string &path, uint64_t offset=0);
     int Rename(const std::string &src, const std::string &dst);
     int Delete(const std::string &path);

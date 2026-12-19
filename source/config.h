@@ -101,6 +101,11 @@
 // default matches the switch port so big PKGs survive a dropped connection.
 #define DEFAULT_RESUME_FILE_SIZE (100 * 1024 * 1024)
 #define DEFAULT_TRANSFER_RETRIES 3
+// Large range-honouring downloads split the file into this many partitions,
+// one streaming connection each. Clamped to 1..MAX_PARALLEL_DOWNLOAD_THREADS.
+#define CONFIG_PARALLEL_DOWNLOAD_THREADS "parallel_download_threads"
+#define DEFAULT_PARALLEL_DOWNLOAD_THREADS 2
+#define MAX_PARALLEL_DOWNLOAD_THREADS 6
 
 #define CONFIG_ENABLE_BG_DOWNLOAD "enable_background_download"
 #define CONFIG_SHOW_ACTIVITY_DIALOG "show_activity_dialog"
@@ -188,6 +193,8 @@ extern int max_edit_file_size;
 // resumed after a failure; retries count extra attempts after the first.
 extern int resume_file_size;
 extern int transfer_retries;
+// Worker threads for parallel partitioned downloads (1..MAX_PARALLEL_DOWNLOAD_THREADS).
+extern int parallel_download_threads;
 extern unsigned char cipher_key[32];
 extern unsigned char cipher_iv[16];
 extern GoogleAppInfo gg_app;

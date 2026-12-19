@@ -4,6 +4,7 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include <stdlib.h>
 #include "common.h"
 #include "http/httplib.h"
 #include "file_stream.h"
@@ -39,6 +40,10 @@ enum ClientType
     CLIENT_TYPE_FILEHOST,
     CLINET_TYPE_UNKNOWN
 };
+
+// Streaming range delivery: cb receives each received block and returns the
+// block length to continue, or 0 to abort the transfer.
+typedef int (*RangeStreamCallback)(void *ctx, const void *data, uint64_t len);
 
 using namespace httplib;
 
@@ -77,6 +82,7 @@ public:
     virtual int GetRange(const std::string &path, DataSink &sink, uint64_t size, uint64_t offset) = 0;
     virtual int GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset) = 0;
     virtual int GetRange(void *fp, DataSink &sink, uint64_t size, uint64_t offset) = 0;
+    virtual int GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb) = 0;
     virtual bool FileExists(const std::string &path) = 0;
     virtual std::vector<DirEntry> ListDir(const std::string &path) = 0;
     virtual void *Open(const std::string &path, int flags) = 0;

@@ -32,13 +32,16 @@ SplitFile::~SplitFile()
 {
     for (int i = 0; i < this->file_blocks.size(); i++)
     {
-        if (this->file_blocks[i] != nullptr && this->file_blocks[i]->status != BLOCK_STATUS_DELETED)
+        if (this->file_blocks[i] != nullptr)
         {
             if (this->file_blocks[i]->fd >= 0)
             {
                 close(this->file_blocks[i]->fd);
             }
-            remove(this->file_blocks[i]->block_file.c_str());
+            if (this->file_blocks[i]->status != BLOCK_STATUS_DELETED)
+            {
+                remove(this->file_blocks[i]->block_file.c_str());
+            }
             delete this->file_blocks[i];
         }
     }
@@ -203,6 +206,8 @@ size_t SplitFile::Read(char *buf, size_t buf_size, size_t offset)
             if (block_num >= this->file_blocks.size())
                 break;
             block = this->file_blocks[block_num];
+            if (block == nullptr || block->status == BLOCK_STATUS_DELETED)
+                return -1;
         }
     }
 
@@ -221,8 +226,6 @@ size_t SplitFile::Read(char *buf, size_t buf_size, size_t offset)
                 }
                 this->file_blocks[j]->status = BLOCK_STATUS_DELETED;
                 remove(this->file_blocks[j]->block_file.c_str());
-                delete (this->file_blocks[j]);
-                this->file_blocks[j] = nullptr;
             }
         }
     }

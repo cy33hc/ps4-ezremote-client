@@ -30,7 +30,7 @@ MemFile::~MemFile()
 {
     for (int i = 0; i < this->mem_blocks.size(); i++)
     {
-        if (this->mem_blocks[i] != nullptr && this->mem_blocks[i]->status != MEM_BLOCK_STATUS_DELETED)
+        if (this->mem_blocks[i] != nullptr)
         {
             if (this->mem_blocks[i]->data != nullptr)
             {
@@ -63,7 +63,8 @@ ssize_t MemFile::Read(char *buf, size_t buf_size, size_t offset)
     block_offset = offset % this->block_size;
 
     while ((block_num >= this->mem_blocks.size() && !this->complete) ||
-           (block_num < this->mem_blocks.size() && this->mem_blocks[block_num]->status == MEM_BLOCK_STATUS_NOT_EXISTS))
+           (block_num < this->mem_blocks.size() && this->mem_blocks[block_num] != nullptr &&
+            this->mem_blocks[block_num]->status == MEM_BLOCK_STATUS_NOT_EXISTS))
     {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
@@ -76,7 +77,7 @@ ssize_t MemFile::Read(char *buf, size_t buf_size, size_t offset)
         return 0;
 
     block = this->mem_blocks[block_num];
-    if (block->status == MEM_BLOCK_STATUS_DELETED)
+    if (block == nullptr || block->status == MEM_BLOCK_STATUS_DELETED)
     {
         return -1;
     }
@@ -129,7 +130,8 @@ ssize_t MemFile::Read(char *buf, size_t buf_size, size_t offset)
         block_offset = 0;
 
         while ((block_num > this->mem_blocks.size() - 1 && !this->complete) ||
-               (block_num < this->mem_blocks.size() && this->mem_blocks[block_num]->status == MEM_BLOCK_STATUS_NOT_EXISTS))
+               (block_num < this->mem_blocks.size() && this->mem_blocks[block_num] != nullptr &&
+                this->mem_blocks[block_num]->status == MEM_BLOCK_STATUS_NOT_EXISTS))
         {
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
@@ -142,6 +144,8 @@ ssize_t MemFile::Read(char *buf, size_t buf_size, size_t offset)
             break;
 
         block = this->mem_blocks[block_num];
+        if (block == nullptr || block->status == MEM_BLOCK_STATUS_DELETED)
+            return -1;
     }
 
     // delete blocks before the first read offset block. Assumuption, that reads are always
@@ -156,8 +160,6 @@ ssize_t MemFile::Read(char *buf, size_t buf_size, size_t offset)
                 this->mem_blocks[j]->data = nullptr;
             }
             this->mem_blocks[j]->status = MEM_BLOCK_STATUS_DELETED;
-            delete (this->mem_blocks[j]);
-            this->mem_blocks[j] = nullptr;
         }
     }
 

@@ -448,6 +448,65 @@ int NfsClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
 	return 1;
 }
 
+int NfsClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+	if (size == 0)
+		return 1;
+
+	// One open handle for the whole range, read sequentially, instead of
+	// reopening the file for every block.
+	struct nfsfh *nfsfh = nullptr;
+	if (nfs_open(nfs, path.c_str(), 0400, &nfsfh) != 0)
+	{
+		sprintf(response, "%s", nfs_get_error(nfs));
+		return 0;
+	}
+
+	if (nfs_lseek(nfs, nfsfh, offset, SEEK_SET, NULL) != 0)
+	{
+		sprintf(response, "%s", nfs_get_error(nfs));
+		nfs_close(nfs, nfsfh);
+		return 0;
+	}
+
+	void *buff = malloc(BUF_SIZE);
+	if (buff == nullptr)
+	{
+		nfs_close(nfs, nfsfh);
+		return 0;
+	}
+
+	uint64_t remaining = size;
+	int ret = 1;
+	while (remaining > 0)
+	{
+		if (Activities::Stopped())
+		{
+			ret = 0;
+			break;
+		}
+
+		uint32_t to_read = (uint32_t)std::min<uint64_t>(remaining, (uint64_t)BUF_SIZE);
+		int count = nfs_read(nfs, nfsfh, to_read, buff);
+		if (count <= 0)
+		{
+			ret = 0; // short read: the range was not fully delivered
+			break;
+		}
+		if (cb(ctx, buff, (uint64_t)count) != (int)count)
+		{
+			ret = 0; // the consumer aborted the transfer
+			break;
+		}
+		AddTransferredBytes((uint64_t)count);
+		remaining -= (uint64_t)count;
+	}
+
+	free(buff);
+	nfs_close(nfs, nfsfh);
+	return ret;
+}
+
 int NfsClient::Copy(const std::string &ffrom, const std::string &tto)
 {
 	sprintf(response, "%s", lang_strings[STR_UNSUPPORTED_OPERATION_MSG]);

@@ -432,6 +432,60 @@ int SFTPClient::GetRange(void *fp, void *buffer, uint64_t size, uint64_t offset)
     return 1;
 }
 
+int SFTPClient::GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb)
+{
+    if (size == 0)
+        return 1;
+
+    // One open handle for the whole range, read sequentially, instead of
+    // re-querying the size and reopening the file for every block.
+    LIBSSH2_SFTP_HANDLE *sftp_handle = libssh2_sftp_open(sftp_session, path.c_str(), LIBSSH2_FXF_READ, 0);
+    if (!sftp_handle)
+    {
+        sprintf(response, "Unable to open file with SFTP: %ld", libssh2_sftp_last_error(sftp_session));
+        return 0;
+    }
+
+    libssh2_sftp_seek64(sftp_handle, offset);
+
+    char *buff = (char *)malloc(FTP_CLIENT_BUFSIZ);
+    if (buff == nullptr)
+    {
+        libssh2_sftp_close(sftp_handle);
+        return 0;
+    }
+
+    uint64_t remaining = size;
+    int ret = 1;
+    while (remaining > 0)
+    {
+        if (Activities::Stopped())
+        {
+            ret = 0;
+            break;
+        }
+
+        uint32_t to_read = (uint32_t)std::min<uint64_t>(remaining, (uint64_t)FTP_CLIENT_BUFSIZ);
+        int rc = libssh2_sftp_read(sftp_handle, buff, to_read);
+        if (rc <= 0)
+        {
+            ret = 0; // short read: the range was not fully delivered
+            break;
+        }
+        if (cb(ctx, buff, (uint64_t)rc) != (int)rc)
+        {
+            ret = 0; // the consumer aborted the transfer
+            break;
+        }
+        AddTransferredBytes((uint64_t)rc);
+        remaining -= (uint64_t)rc;
+    }
+
+    free(buff);
+    libssh2_sftp_close(sftp_handle);
+    return ret;
+}
+
 int SFTPClient::Put(const std::string &inputfile, const std::string &path, uint64_t offset)
 {
     uint64_t transfer_total = 0;

@@ -107,6 +107,14 @@ namespace FS
         return fd;
     }
 
+    int OpenUpdate(const std::string &path)
+    {
+        // No O_TRUNC: the caller keeps the existing content and grows or
+        // rewrites it in place.
+        int fd = open(path.c_str(), O_RDWR, 0666);
+        return fd;
+    }
+
     int OpenRead(const std::string &path)
     {
         int fd = open(path.c_str(), O_RDONLY);
@@ -167,6 +175,14 @@ namespace FS
             break;
         }
         return (int)total;
+    }
+
+    int SetSize(const std::string &path, uint64_t size)
+    {
+        // POSIX truncate(): growing zero-fills the new tail, shrinking drops
+        // it. The parallel downloader only ever calls this to grow the .part
+        // file up to a partition's start offset.
+        return truncate(path.c_str(), (off_t)size);
     }
 
     void Close(int fd)

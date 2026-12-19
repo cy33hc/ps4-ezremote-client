@@ -185,6 +185,7 @@ namespace Windows
     void AfterMinBgDlSizeChangeCallback(int ime_result);
     void AfterResumeSizeCallback(int ime_result);
     void AfterRetriesCallback(int ime_result);
+    void AfterParallelThreadsCallback(int ime_result);
     void AfterEditorCallback(int ime_result);
 }
 

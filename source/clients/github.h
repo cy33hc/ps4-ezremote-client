@@ -18,6 +18,7 @@ public:
     int Get(SplitFile *split_file, const std::string &path, uint64_t offset=0);
     int GetRange(const std::string &path, void *buffer, uint64_t size, uint64_t offset);
     int GetRange(const std::string &path, DataSink &sink, uint64_t size, uint64_t offset);
+    int GetRangeStream(const std::string &path, void *ctx, uint64_t offset, uint64_t size, RangeStreamCallback cb);
     int Head(const std::string &path, void *buffer, uint64_t len);
     std::string GetRedirectUrl(const std::string &path);
     bool SupportsRange(const std::string &path);

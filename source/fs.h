@@ -45,6 +45,11 @@ namespace FS
     // open existing file in read/write, fails if file does not exist
     int OpenRW(const std::string &path);
 
+    // open existing file in read/write without truncating it, fails if the
+    // file does not exist; used where a partial file must be kept and grown
+    // in place (e.g. the parallel downloader's .part resume).
+    int OpenUpdate(const std::string &path);
+
     // open existing file in read/write, fails if file does not exist
     int OpenRead(const std::string &path);
 
@@ -56,6 +61,11 @@ namespace FS
     int64_t Seek(int f, uint64_t offset);
     int Read(int f, void *buffer, uint32_t size);
     int Write(int f, const void *buffer, uint32_t size);
+
+    // Resize a file in place: grows it (zero-filled) or shrinks it. The
+    // parallel downloader's staggered pre-allocation only ever grows the
+    // .part file with this, so landed data can never be cut off.
+    int SetSize(const std::string &path, uint64_t size);
 
     std::vector<char> Load(const std::string &path);
     bool LoadText(std::vector<std::string> *lines, const std::string &path);
