@@ -162,8 +162,8 @@ namespace Actions
 
     // The partitioned pipeline (queue, abort flag, allocator) is one global
     // instance, so this lock is held for the whole run of a parallel
-    // download. A second concurrent job falls back to the single-stream
-    // resumable path instead of racing on the shared state.
+    // download. A second concurrent job waits for the lock - its activity
+    // reports "Pending" - instead of racing on the shared state.
     static std::mutex parallel_job_mutex;
 
     // Only one overwrite question is shown at a time; the answer belongs to the
@@ -982,8 +982,8 @@ namespace Actions
     // client is only used by the single-stream fallbacks. progress_fn is an
     // optional hook for callers that track progress themselves. The pipeline
     // is a single global instance, so when another parallel download is
-    // already running this falls back to DownloadFileResumable on client
-    // instead of racing on the shared state.
+    // already running this waits for it - the waiting activity reports a
+    // pending message - instead of racing on the shared state.
     int DownloadFileParallel(RemoteSettings *settings, RemoteClient *client, const char *src, const char *dest,
                              uint64_t total_size, ParallelProgressFn progress_fn, void *progress_arg)
     {
@@ -1005,9 +1005,26 @@ namespace Actions
 
         const uint64_t part_size = (total_size + (uint64_t)num_threads - 1) / (uint64_t)num_threads;
 
-        if (!parallel_job_mutex.try_lock())
-            return DownloadFileResumable(client, src, dest, total_size, retries);
+        // The pipeline is a single global instance. A second concurrent
+        // parallel download queues here - its activity reports "Pending" -
+        // instead of racing on the shared state or degrading to a single
+        // stream. Cancelled or shut down while queued: stop quietly.
+        uint64_t pipeline_wait_id = Activities::CurrentId();
+        bool pending_shown = false;
+        while (!parallel_job_mutex.try_lock())
+        {
+            if (Activities::ShutdownRequested() || Activities::IsCancelled(pipeline_wait_id))
+                return 0;
+
+            if (!pending_shown)
+            {
+                Activities::Message(pipeline_wait_id, lang_strings[STR_PENDING]);
+                pending_shown = true;
+            }
+            sceKernelUsleep(250000);
+        }
         std::lock_guard<std::mutex> pipeline_lock(parallel_job_mutex, std::adopt_lock);
+        Activities::MessageCurrent("");
 
         parallel_error[0] = '\0';
 
@@ -1015,57 +1032,113 @@ namespace Actions
 
         // Read the resume sidecar. It is only trusted when it matches the
         // current layout (magic, version, partition count, file size) and
-        // the part file still holds every landed byte.
+        // the part file still holds every landed byte. A sidecar from a
+        // different layout describes out-of-order data and is dropped with
+        // the part file; a part file without any sidecar can only be the
+        // contiguous prefix the single-stream resumable path leaves behind,
+        // so it is remapped onto the current partitions instead.
         ParallelState st;
         memset(&st, 0, sizeof(st));
         bool resume = false;
+        bool sidecar_present = false;
         uint64_t state_sum = 0;
 
-        if (FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
+        if (FS::FileExists(state_path))
         {
-            int fd = FS::OpenRead(state_path);
-            if (fd >= 0)
+            sidecar_present = true;
+            if (FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
             {
-                if (FS::Read(fd, &st, (uint32_t)sizeof(ParallelState)) == (int)sizeof(ParallelState) &&
-                    st.magic == PARALLEL_STATE_MAGIC &&
-                    st.version == PARALLEL_STATE_VERSION &&
-                    st.num_parts == (uint32_t)num_threads &&
-                    st.total_size == total_size)
+                int fd = FS::OpenRead(state_path);
+                if (fd >= 0)
                 {
-                    bool valid = true;
-                    uint64_t max_end = 0;
-                    for (int i = 0; i < num_threads; i++)
+                    if (FS::Read(fd, &st, (uint32_t)sizeof(ParallelState)) == (int)sizeof(ParallelState) &&
+                        st.magic == PARALLEL_STATE_MAGIC &&
+                        st.version == PARALLEL_STATE_VERSION &&
+                        st.num_parts == (uint32_t)num_threads &&
+                        st.total_size == total_size)
                     {
-                        uint64_t pstart = (uint64_t)i * part_size;
-                        uint64_t pend = MIN(pstart + part_size, total_size);
-                        uint64_t psize = pend > pstart ? pend - pstart : 0;
-                        if (st.landed[i] > psize)
+                        bool valid = true;
+                        uint64_t max_end = 0;
+                        for (int i = 0; i < num_threads; i++)
                         {
-                            valid = false;
-                            break;
+                            uint64_t pstart = (uint64_t)i * part_size;
+                            uint64_t pend = MIN(pstart + part_size, total_size);
+                            uint64_t psize = pend > pstart ? pend - pstart : 0;
+                            if (st.landed[i] > psize)
+                            {
+                                valid = false;
+                                break;
+                            }
+                            state_sum += st.landed[i];
+                            if (pstart + st.landed[i] > max_end)
+                                max_end = pstart + st.landed[i];
                         }
-                        state_sum += st.landed[i];
-                        if (pstart + st.landed[i] > max_end)
-                            max_end = pstart + st.landed[i];
-                    }
 
-                    int64_t part_size_on_disk = FS::GetSize(part);
-                    if (valid && state_sum == total_size && part_size_on_disk == (int64_t)total_size)
-                    {
-                        // Every piece landed before the previous run renamed
-                        // it: finish the job.
-                        FS::Close(fd);
-                        int ret = FS::Move(part, dest_path) ? 1 : 0;
-                        if (ret)
-                            FS::Rm(state_path);
-                        Activities::MessageCurrent("");
-                        return ret;
-                    }
+                        int64_t part_size_on_disk = FS::GetSize(part);
+                        if (valid && state_sum == total_size && part_size_on_disk == (int64_t)total_size)
+                        {
+                            // Every piece landed before the previous run renamed
+                            // it: finish the job.
+                            FS::Close(fd);
+                            int ret = FS::Move(part, dest_path) ? 1 : 0;
+                            if (ret)
+                                FS::Rm(state_path);
+                            Activities::MessageCurrent("");
+                            return ret;
+                        }
 
-                    resume = valid && state_sum < total_size && part_size_on_disk >= (int64_t)max_end;
+                        resume = valid && state_sum < total_size && part_size_on_disk >= (int64_t)max_end;
+                    }
+                    FS::Close(fd);
                 }
-                FS::Close(fd);
             }
+        }
+
+        if (!resume && !sidecar_present)
+        {
+            // The thread count changed since the last run (e.g. 1 -> 2). The
+            // part file is a contiguous prefix from the resumable path: map
+            // its landed bytes onto the new partitions, so the ones already
+            // complete are skipped and only the trailing ones stream.
+            int64_t on_disk = FS::GetSize(part);
+            if (on_disk == (int64_t)total_size)
+            {
+                // A complete prefix that never got renamed: finish the job.
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                Activities::MessageCurrent("");
+                return ret;
+            }
+
+            if (on_disk > 0 && (uint64_t)on_disk < total_size)
+            {
+                st.magic = PARALLEL_STATE_MAGIC;
+                st.version = PARALLEL_STATE_VERSION;
+                st.num_parts = (uint32_t)num_threads;
+                st.total_size = total_size;
+                for (int i = 0; i < num_threads; i++)
+                {
+                    uint64_t pstart = (uint64_t)i * part_size;
+                    uint64_t pend = MIN(pstart + part_size, total_size);
+                    uint64_t psize = pend > pstart ? pend - pstart : 0;
+                    int64_t landed_here = on_disk - (int64_t)pstart;
+                    st.landed[i] = landed_here > 0 ? (uint64_t)MIN((int64_t)psize, landed_here) : 0;
+                    state_sum += st.landed[i];
+                }
+
+                // From here on the sidecar must exist: without it a later run
+                // could not tell this file apart from out-of-order data. If
+                // it cannot be written, fall through to the fresh start,
+                // which discards the part file too.
+                int fd = FS::Create(state_path);
+                if (fd >= 0)
+                {
+                    FS::Write(fd, &st, (uint32_t)sizeof(ParallelState));
+                    FS::Close(fd);
+                    resume = true;
+                }
+            }
+            // No part file, or one larger than the file: the fresh start
+            // below discards it and begins over.
         }
 
         int part_fd = -1;
@@ -1097,19 +1170,34 @@ namespace Actions
             }
 
             // Write the zeroed state file.
+            // The sidecar is required: a part file without one cannot be
+            // told apart from out-of-order data by a later run, so without
+            // it the parallel path is abandoned.
             st.magic = PARALLEL_STATE_MAGIC;
             st.version = PARALLEL_STATE_VERSION;
             st.num_parts = (uint32_t)num_threads;
             st.total_size = total_size;
             int fd = FS::Create(state_path);
-            if (fd >= 0)
+            if (fd < 0)
             {
-                FS::Write(fd, &st, (uint32_t)sizeof(ParallelState));
-                FS::Close(fd);
+                FS::Close(part_fd);
+                FS::Rm(part);
+                return DownloadFileResumable(client, src, dest, total_size, retries);
             }
+            FS::Write(fd, &st, (uint32_t)sizeof(ParallelState));
+            FS::Close(fd);
         }
 
         int state_fd = FS::OpenUpdate(state_path);
+        if (state_fd < 0)
+        {
+            // Same reason as above: never leave a part file whose layout
+            // cannot be verified later.
+            FS::Close(part_fd);
+            FS::Rm(state_path);
+            FS::Rm(part);
+            return DownloadFileResumable(client, src, dest, total_size, retries);
+        }
 
         uint64_t already = resume ? state_sum : 0;
 
@@ -1235,6 +1323,66 @@ namespace Actions
     {
         std::string dest_path = dest;
         std::string part = PartialPath(dest_path);
+        std::string state_path = part + ".state";
+
+        // A .state sidecar means the part file came from the parallel
+        // downloader: pieces land out of order and the file is pre-allocated,
+        // so its size is not a resume offset. When the sidecar says every
+        // partition landed, the file is really complete and only the final
+        // rename is missing - finish it instead of downloading again.
+        // Otherwise the pair cannot be trusted: discard both and start over.
+        if (FS::FileExists(state_path))
+        {
+            bool complete = false;
+            ParallelState st;
+            memset(&st, 0, sizeof(st));
+            if (FS::GetSize(state_path) == (int64_t)sizeof(ParallelState))
+            {
+                int fd = FS::OpenRead(state_path);
+                if (fd >= 0)
+                {
+                    if (FS::Read(fd, &st, (uint32_t)sizeof(ParallelState)) == (int)sizeof(ParallelState) &&
+                        st.magic == PARALLEL_STATE_MAGIC &&
+                        st.version == PARALLEL_STATE_VERSION &&
+                        st.total_size == total_size &&
+                        st.num_parts >= 1 &&
+                        st.num_parts <= MAX_PARALLEL_DOWNLOAD_THREADS)
+                    {
+                        bool valid = true;
+                        uint64_t sum = 0;
+                        uint64_t side_part_size = (total_size + st.num_parts - 1) / st.num_parts;
+                        for (uint32_t i = 0; i < st.num_parts; i++)
+                        {
+                            uint64_t pstart = (uint64_t)i * side_part_size;
+                            uint64_t pend = MIN(pstart + side_part_size, total_size);
+                            uint64_t psize = pend > pstart ? pend - pstart : 0;
+                            if (st.landed[i] > psize)
+                            {
+                                valid = false;
+                                break;
+                            }
+                            sum += st.landed[i];
+                        }
+                        complete = valid && sum == total_size &&
+                                   FS::GetSize(part) == (int64_t)total_size;
+                    }
+                    FS::Close(fd);
+                }
+            }
+
+            if (complete)
+            {
+                int ret = FS::Move(part, dest_path) ? 1 : 0;
+                if (ret)
+                    FS::Rm(state_path);
+                Activities::MessageCurrent("");
+                return ret;
+            }
+
+            FS::Rm(state_path);
+            FS::Rm(part);
+        }
+
         if (retries < 0)
             retries = 0;
         else if (retries > 20)
