@@ -577,6 +577,22 @@ namespace Actions
         Activities::MessageCurrent(message);
     }
 
+    // Retry backoff in 100 ms slices, so a cancel request ends the wait
+    // immediately instead of after the full sleep. Returns false when the
+    // activity should stop, true when the whole interval elapsed.
+    static bool SleepUnlessStopped(uint64_t microseconds)
+    {
+        while (microseconds > 0)
+        {
+            if (Activities::Stopped())
+                return false;
+            uint64_t slice = MIN((uint64_t)100000, microseconds);
+            sceKernelUsleep((uint32_t)slice);
+            microseconds -= slice;
+        }
+        return true;
+    }
+
     static void SetResumeMessage(uint64_t downloaded)
     {
         char message[256];
@@ -844,7 +860,14 @@ namespace Actions
             if (attempt + 1 < attempts)
             {
                 ParallelSetRetryMessage(job, attempt + 1, job->retries);
-                sceKernelUsleep(1000000);
+                // Cancel-aware backoff: the job's stop flag ends the wait
+                // early instead of sleeping the full second.
+                for (int slice = 0; slice < 10; slice++)
+                {
+                    if (ParallelStopped(job) || parallel_abort)
+                        break;
+                    sceKernelUsleep(100000);
+                }
             }
 
             // Resume after the last piece that reached the queue; the writer
@@ -1433,7 +1456,7 @@ namespace Actions
             if (attempt + 1 < attempts)
             {
                 SetRetryMessage(attempt + 1, retries);
-                sceKernelUsleep(1000000);
+                SleepUnlessStopped(1000000);
             }
         }
 
@@ -1510,7 +1533,7 @@ namespace Actions
             if (attempt + 1 < attempts)
             {
                 SetRetryMessage(attempt + 1, retries);
-                sceKernelUsleep(1000000);
+                SleepUnlessStopped(1000000);
             }
         }
 

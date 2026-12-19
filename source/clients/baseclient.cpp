@@ -170,6 +170,11 @@ bool BaseClient::SupportsRange(const std::string &path)
 
 int BaseClient::Get(const std::string &outputfile, const std::string &path, uint64_t offset)
 {
+    // A cancel requested before the transfer starts stops it here, instead
+    // of after the blocking size lookup below.
+    if (Activities::Stopped())
+        return 0;
+
     uint64_t transfer_total = 0;
     if (Size(path, &transfer_total))
         SetTotalBytes(transfer_total);
