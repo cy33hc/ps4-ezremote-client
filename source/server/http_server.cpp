@@ -153,6 +153,42 @@ namespace HttpServer
         uint64_t total = 0;
     };
 
+    // Progress hook for parallel downloads: the partitioned pipeline reports
+    // the total bytes landed in the current file's .part file. The copy job
+    // adds the bytes of the files finished before it, so the transfer bar
+    // keeps moving on multi-file jobs too. UpdateTransfer feeds the activity
+    // as well, so the whole job's progress stays consistent.
+    struct ParallelTransferProgress
+    {
+        std::string id;
+        uint64_t base;
+        uint64_t total;
+    };
+
+    // ---------- shared state ----------
+
+    // The web UI keeps its own connection per site. The native UI still owns the
+    // global remoteclient, so sharing it would let one disconnect the other.
+    static std::mutex remote_session_mutex;
+    static std::map<std::string, RemoteClient *> remote_sessions;
+
+    // The web UI keeps its own active site so selecting one here never moves the
+    // native UI's remote_settings/remote_directory.
+    static std::mutex web_site_mutex;
+
+    static std::mutex local_upload_mutex;
+    static std::map<std::string, LocalUploadState> local_uploads;
+
+    static std::mutex web_transfer_mutex;
+    static std::map<std::string, WebTransfer> web_transfers;
+    static unsigned long web_transfer_seq = 0;
+
+    static std::mutex web_auth_mutex;
+    static std::map<std::string, uint64_t> web_sessions;
+
+    static std::map<std::string, std::string> static_assets;
+    static std::map<std::string, std::string> static_asset_types;
+
     std::string dump_headers(const Headers &headers)
     {
         std::string s;
@@ -445,15 +481,6 @@ namespace HttpServer
         tmp_client->Quit();
         delete tmp_client;
     }
-    
-    // The web UI keeps its own connection per site. The native UI still owns the
-    // global remoteclient, so sharing it would let one disconnect the other.
-    static std::mutex remote_session_mutex;
-    static std::map<std::string, RemoteClient *> remote_sessions;
-
-    // The web UI keeps its own active site so selecting one here never moves the
-    // native UI's remote_settings/remote_directory.
-    static std::mutex web_site_mutex;
 
     static std::string GetWebSite()
     {
@@ -527,13 +554,6 @@ namespace HttpServer
         remote_sessions[site] = client;
         return client;
     }
-
-    static std::mutex local_upload_mutex;
-    static std::map<std::string, LocalUploadState> local_uploads;
-
-    static std::mutex web_transfer_mutex;
-    static std::map<std::string, WebTransfer> web_transfers;
-    static unsigned long web_transfer_seq = 0;
 
     static std::string NewTransferId()
     {
@@ -837,6 +857,12 @@ namespace HttpServer
         return LocalPost("/download_url", body, 1).ok;
     }
 
+    static void ParallelTransferProgressFn(void *arg, uint64_t landed)
+    {
+        ParallelTransferProgress *progress = static_cast<ParallelTransferProgress *>(arg);
+        UpdateTransfer(progress->id, progress->base + landed, progress->total, "");
+    }
+
     static bool CopyRemoteToLocal(RemoteClient *client, const CopyJob *job, const std::string &src,
                                   const std::string &dest, bool is_dir, uint64_t *loaded, std::string *failed)
     {
@@ -886,12 +912,30 @@ namespace HttpServer
 
         // Same resumable path as the native UI: download through a local .part
         // file, resuming from its size when the server honours ranges. The
-        // partial file is kept so a retry or a later run continues it.
+        // partial file is kept so a retry or a later run continues it. Large
+        // files go through the parallel partitioned download when the site's
+        // parallel_download_threads setting asks for it.
         if (size > 0 && size > (uint64_t)resume_file_size && client->SupportsRange(src))
         {
-            SetTransferLive(job->id, client, *loaded, true);
-            int ret = Actions::DownloadFileResumable(client, src.c_str(), dest.c_str(), size, SiteTransferRetries(job->site));
-            SetTransferLive(job->id, nullptr, *loaded, false);
+            std::map<std::string, RemoteSettings>::iterator setting = site_settings.find(job->site);
+            RemoteSettings *site = (setting != site_settings.end()) ? &setting->second : nullptr;
+
+            int ret;
+            if (site != nullptr && site->parallel_download_threads > 1)
+            {
+                // Workers stream the partitions over their own pooled
+                // connections to this site; the hook keeps the transfer bar
+                // moving as the pieces land.
+                ParallelTransferProgress progress = { job->id, *loaded, job->total };
+                ret = Actions::DownloadFileParallel(site, client, src.c_str(), dest.c_str(), size,
+                                                    ParallelTransferProgressFn, &progress);
+            }
+            else
+            {
+                SetTransferLive(job->id, client, *loaded, true);
+                ret = Actions::DownloadFileResumable(client, src.c_str(), dest.c_str(), size, SiteTransferRetries(job->site));
+                SetTransferLive(job->id, nullptr, *loaded, false);
+            }
 
             // Some clients report success after an aborted transfer, so the
             // cancel flag decides before the result is looked at.
@@ -1070,9 +1114,6 @@ namespace HttpServer
         return nullptr;
     }
 
-    static std::mutex web_auth_mutex;
-    static std::map<std::string, uint64_t> web_sessions;
-
     static bool WebAuthRequired()
     {
         return strlen(web_password) > 0;
@@ -1152,9 +1193,6 @@ namespace HttpServer
         }
         return mode;
     }
-
-    static std::map<std::string, std::string> static_assets;
-    static std::map<std::string, std::string> static_asset_types;
 
     static const char *AssetMimeType(const std::string &path)
     {
