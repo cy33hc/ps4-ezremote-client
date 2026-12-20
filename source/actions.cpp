@@ -134,7 +134,8 @@ namespace Actions
         int part;
         uint64_t start;        // file offset the current attempt streams from
         uint64_t published;    // bytes of this attempt already queued for writing
-        char *staging;         // PARALLEL_DOWNLOAD_CHUNK_SIZE buffer
+        char *staging;         // worker-owned staging buffer; handed to the
+                               // queue piece by piece (nullptr once consumed)
         uint64_t staging_fill;
         bool aborted;          // the consumer asked to stop (cancel or abort)
     };
@@ -686,26 +687,21 @@ namespace Actions
     // Publishes one piece to the FIFO write queue, blocking while the queue
     // is at capacity so download memory stays bounded. Pieces do not have to
     // be published in order: the writer lands each piece at its absolute
-    // offset. Returns false when the piece was not queued (the job is
-    // stopping, or memory ran out); the caller then stops the transfer.
+    // offset. Takes ownership of data on every path - it is queued on
+    // success, or freed here when the job is stopping or memory ran out -
+    // so the caller must not free or reuse it afterwards. Returns false when
+    // the piece was not queued (the job is stopping, or memory ran out); the
+    // caller then stops the transfer.
     static bool ParallelPublish(ParallelJob *job, uint64_t part, uint64_t offset,
-                                const void *data, uint64_t size)
+                                char *data, uint64_t size)
     {
         // Allocate outside the queue lock so an out-of-memory stop does not
         // re-enter the queue mutex through ParallelStop().
         ParallelPendingChunk *node = (ParallelPendingChunk *)malloc(sizeof(ParallelPendingChunk));
-        char *copy = nullptr;
-        if (node != nullptr)
+        if (node == nullptr)
         {
-            copy = (char *)malloc((size_t)size);
-            if (copy != nullptr)
-                memcpy(copy, data, (size_t)size);
-        }
-
-        if (node == nullptr || copy == nullptr)
-        {
+            free(data);
             free(node);
-            free(copy);
             ParallelJobError(job, "worker out of memory (queue piece)");
             ParallelStop();
             return false;
@@ -719,15 +715,15 @@ namespace Actions
             if (parallel_abort || ParallelStopped(job))
             {
                 // Job stopping: the piece was never queued, so drop it here.
-                free(copy);
                 free(node);
+                free(data);
                 return false;
             }
 
             node->part = part;
             node->offset = offset;
             node->size = size;
-            node->data = copy;
+            node->data = data;
             node->next = nullptr;
             if (parallel_queue_tail != nullptr)
                 parallel_queue_tail->next = node;
@@ -743,7 +739,10 @@ namespace Actions
     // Range callback: stages received bytes and publishes each finished
     // PARALLEL_DOWNLOAD_CHUNK_SIZE piece. Blocking here while the queue is
     // full is the backpressure - the transfer stalls reading the socket,
-    // which throttles the connection instead of buffering in memory.
+    // which throttles the connection instead of buffering in memory. Each
+    // full piece is handed to the queue as-is (no copy) and a fresh staging
+    // buffer is malloc'd for the next piece, so the buffer the writer lands
+    // is owned by the queue from the moment it is published.
     static int ParallelStreamData(void *ctxp, const void *data, uint64_t len)
     {
         ParallelStreamCtx *ctx = (ParallelStreamCtx *)ctxp;
@@ -769,11 +768,24 @@ namespace Actions
                 if (!ParallelPublish(ctx->job, (uint64_t)ctx->part, ctx->start + ctx->published,
                                      ctx->staging, PARALLEL_DOWNLOAD_CHUNK_SIZE))
                 {
+                    // Publish took ownership of the buffer (and freed it).
+                    ctx->staging = nullptr;
                     ctx->aborted = true;
                     return 0;
                 }
                 ctx->published += PARALLEL_DOWNLOAD_CHUNK_SIZE;
                 ctx->staging_fill = 0;
+
+                // The staging buffer is now owned by the queue: take a fresh
+                // one for the next piece.
+                ctx->staging = (char *)malloc(PARALLEL_DOWNLOAD_CHUNK_SIZE);
+                if (ctx->staging == nullptr)
+                {
+                    ParallelJobError(ctx->job, "worker out of memory (staging)");
+                    ParallelStop();
+                    ctx->aborted = true;
+                    return 0;
+                }
             }
         }
 
@@ -832,6 +844,18 @@ namespace Actions
             if (ParallelStopped(job) || parallel_abort)
                 break;
 
+            // A previous attempt may have handed staging to the queue; take
+            // a fresh buffer in that case.
+            if (staging == nullptr)
+            {
+                staging = (char *)malloc(PARALLEL_DOWNLOAD_CHUNK_SIZE);
+                if (staging == nullptr)
+                {
+                    ParallelJobError(job, "worker %d out of memory (staging)", arg->index);
+                    break;
+                }
+            }
+
             ParallelStreamCtx ctx;
             ctx.job = job;
             ctx.part = arg->index;
@@ -841,13 +865,26 @@ namespace Actions
             ctx.staging_fill = 0;
             ctx.aborted = false;
 
-            if (client->GetRangeStream(job->src, &ctx, next_offset, arg->end - next_offset,
-                                       ParallelStreamData) == 1)
+            int rc = client->GetRangeStream(job->src, &ctx, next_offset, arg->end - next_offset,
+                                            ParallelStreamData);
+            // The callback hands full pieces to the queue as-is and keeps a
+            // fresh buffer in ctx.staging; adopt whichever buffer the worker
+            // still owns (nullptr once it has been consumed) so the local
+            // pointer never goes stale.
+            staging = ctx.staging;
+
+            if (rc == 1)
             {
                 // Publish the tail piece; it is partial only at the file end.
-                if (ctx.staging_fill == 0 ||
-                    ParallelPublish(job, (uint64_t)arg->index, ctx.start + ctx.published,
-                                    staging, ctx.staging_fill))
+                bool tail_ok = true;
+                if (ctx.staging_fill != 0)
+                {
+                    tail_ok = (ctx.staging != nullptr) &&
+                              ParallelPublish(job, (uint64_t)arg->index, ctx.start + ctx.published,
+                                              ctx.staging, ctx.staging_fill);
+                    staging = nullptr; // handed off: queued, or freed inside Publish
+                }
+                if (tail_ok)
                     streamed = true;
                 break;
             }
