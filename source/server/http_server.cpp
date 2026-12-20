@@ -4852,6 +4852,10 @@ namespace HttpServer
             const char *dest_param;
             bool use_alldebrid = false;
             bool use_realdebrid = false;
+            // Optional per-download transfer settings; nullptr means the web
+            // UI left them empty and the server applies its own defaults.
+            json_object *retries_obj = nullptr;
+            json_object *threads_obj = nullptr;
 
             json_object *jobj = json_tokener_parse(req.body.c_str());
             JsonObjectRef jobj_ref(jobj);
@@ -4861,6 +4865,8 @@ namespace HttpServer
                 dest_param = json_object_get_string(json_object_object_get(jobj, "dest"));
                 use_alldebrid  = json_object_get_boolean(json_object_object_get(jobj, "use_alldebrid"));
                 use_realdebrid = json_object_get_boolean(json_object_object_get(jobj, "use_realdebrid"));
+                retries_obj = json_object_object_get(jobj, "retries");
+                threads_obj = json_object_object_get(jobj, "num_of_threads");
 
                 if (url_param == nullptr || dest_param == nullptr)
                 {
@@ -4919,6 +4925,10 @@ namespace HttpServer
             json_object_object_add(params, "dest_path", json_object_new_string(dest_param));
             json_object_object_add(params, "size", json_object_new_uint64(file_size));
             json_object_object_add(params, "id", json_object_new_uint64(id));
+            if (retries_obj != nullptr)
+                json_object_object_add(params, "retries", json_object_new_int(json_object_get_int(retries_obj)));
+            if (threads_obj != nullptr)
+                json_object_object_add(params, "num_of_threads", json_object_new_int(json_object_get_int(threads_obj)));
 
             const char *params_str = json_object_to_json_string(params);
 

@@ -1774,6 +1774,11 @@ namespace Actions
             json_object_object_add(params, "http_server_type", json_object_new_string(remote_settings->http_server_type));
         }
 
+        // Per-server transfer settings for the background download. The server
+        // falls back to its own defaults when these are absent.
+        json_object_object_add(params, "retries", json_object_new_int(remote_settings->transfer_retries));
+        json_object_object_add(params, "num_of_threads", json_object_new_int(remote_settings->parallel_download_threads));
+
         const char *params_str = json_object_to_json_string(params);
 
         httplib::Client tmp_client = httplib::Client("http://127.0.0.1:" + std::to_string(http_int_server_port));
