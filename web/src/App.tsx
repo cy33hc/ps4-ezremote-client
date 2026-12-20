@@ -2621,9 +2621,9 @@ function UrlDialog({
   const [rpi, setRpi] = useState(() => loadUrlOptions().rpi);
   const [diskCache, setDiskCache] = useState(() => loadUrlOptions().diskCache);
   // Download-only transfer settings; empty max retries means "use the
-  // server's default". Threads defaults to 3.
+  // server's default". Threads defaults to 2 and is capped at 6.
   const [maxRetries, setMaxRetries] = useState("");
-  const [numThreads, setNumThreads] = useState("3");
+  const [numThreads, setNumThreads] = useState("2");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInstall = mode === "install";
@@ -2671,6 +2671,9 @@ function UrlDialog({
         target = joinPath(folder, name);
       }
 
+      // The Threads field caps at 6; clamp typed values to match.
+      const threads = optionalNumber(numThreads);
+
       await onSubmit({
         url: url.trim(),
         dest: target,
@@ -2679,7 +2682,7 @@ function UrlDialog({
         diskCache,
         rpi,
         retries: optionalNumber(maxRetries),
-        numOfThreads: optionalNumber(numThreads),
+        numOfThreads: threads === undefined ? undefined : Math.min(6, Math.max(1, threads)),
       });
       onClose();
     } catch (cause) {
@@ -2759,6 +2762,7 @@ function UrlDialog({
                 placeholder="Server default"
                 className="input mt-1.5"
               />
+              <p className="mt-1 text-[11px] text-mist-500">Reduce the threads if downloads fail</p>
             </div>
           </div>
         ) : null}

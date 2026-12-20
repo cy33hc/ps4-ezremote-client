@@ -2502,6 +2502,12 @@ namespace Windows
                     Dialog::initImeDialog(lang_strings[STR_PARALLEL_DOWNLOAD_THREADS], txt_parallel_threads, 2, ORBIS_TYPE_NUMBER, 1050, 80);
                     gui_mode = GUI_MODE_IME;
                 }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    ImGui::Text("%s", lang_strings[STR_DOWNLOAD_THREADS_TOOLTIP]);
+                    ImGui::EndTooltip();
+                }
                 ImGui::PopStyleVar();
 
                 // Web Server settings
