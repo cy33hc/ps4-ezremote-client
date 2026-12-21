@@ -275,14 +275,17 @@ export function ServersDialog({ onClose, onChanged }: ServersDialogProps) {
                       className="input w-24 font-mono"
                     />
                   </Field>
-                  <Field label={t("Parallel download threads")}>
-                    <input
-                      value={form.parallelDownloadThreads}
-                      onChange={(event) => setForm({ ...form, parallelDownloadThreads: event.target.value.replace(/\D/g, "") })}
-                      inputMode="numeric"
-                      className="input w-24 font-mono"
-                    />
-                  </Field>
+                  <div>
+                    <Field label={t("Parallel download threads")}>
+                      <input
+                        value={form.parallelDownloadThreads}
+                        onChange={(event) => setForm({ ...form, parallelDownloadThreads: event.target.value.replace(/\D/g, "") })}
+                        inputMode="numeric"
+                        className="input w-24 font-mono"
+                      />
+                    </Field>
+                    <p className="mt-1 text-[11px] text-mist-500">Reduce the threads if downloads fail</p>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
