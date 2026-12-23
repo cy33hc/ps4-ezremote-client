@@ -91,6 +91,130 @@ body {
   border-color: var(--color-accent-300);
 }
 
+/* Touch long-press opens the file context menu, so suppress the browser's
+   text-selection / callout gesture on rows while using a coarse pointer. */
+@media (pointer: coarse) {
+  [role="row"] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* The row action sits next to the checkbox in every browser. Desktop uses a
+   compact target that fits the existing row height; touch and controller input
+   get a larger target. */
+.file-row-action {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+@media (pointer: coarse) {
+  .file-row-action {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
+/* Room for the checkbox plus the action button. */
+.file-row-header,
+[role="row"] {
+  grid-template-columns: 3rem 1fr 5.5rem;
+}
+
+@media (min-width: 640px) {
+  .file-row-header,
+  [role="row"] {
+    grid-template-columns: 3rem 1fr 6.5rem 10rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .file-row-header,
+  [role="row"] {
+    grid-template-columns: 5rem 1fr 5.5rem;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 640px) {
+  .file-row-header,
+  [role="row"] {
+    grid-template-columns: 5rem 1fr 6.5rem 10rem;
+  }
+}
+
+/* PS4 browser controller mode: make the row targets finger/thumb sized.
+   Controller mode is gated by the root data attribute at startup. */
+html[data-controller="true"] [role="row"] {
+  min-height: 2.75rem;
+  padding-top: 0;
+  padding-bottom: 0;
+  touch-action: manipulation;
+}
+
+html[data-controller="true"] .file-row-action {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+html[data-controller="true"] [role="row"] input[type="checkbox"],
+html[data-controller="true"] .file-row-header input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+
+html[data-controller="true"] [role="row"]:focus-visible {
+  outline: 2px solid var(--color-accent-400);
+  outline-offset: -2px;
+}
+
+/* The reserved PS4 browser buttons cannot provide Open/Back/Select actions, so
+   the same operations live on visible controls. Give the checkbox column its
+   own full-width cell. */
+html[data-controller="true"] .file-row-header,
+html[data-controller="true"] [role="row"] {
+  grid-template-columns: 5rem 1fr 5.5rem;
+}
+
+@media (min-width: 640px) {
+  html[data-controller="true"] .file-row-header,
+  html[data-controller="true"] [role="row"] {
+    grid-template-columns: 5rem 1fr 6.5rem 10rem;
+  }
+}
+
+html[data-controller="true"] .panel-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+html[data-controller="true"] .panel-icon-button svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+html[data-controller="true"] .file-breadcrumbs {
+  font-size: 1rem;
+}
+
+html[data-controller="true"] .file-breadcrumbs button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+html[data-controller="true"] .file-breadcrumbs svg {
+  width: 1rem;
+  height: 1rem;
+}
+
 /* Phones keep the current type scale; larger viewports scale every text-*
    utility up a step so the UI reads comfortably on a desktop monitor. */
 @media (min-width: 640px) {

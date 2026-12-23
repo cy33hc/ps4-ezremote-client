@@ -5,7 +5,7 @@ import * as api from "./api/client";
 import type { DirEntry } from "./api/client";
 import { EditorDialog } from "./components/EditorDialog";
 import { FileTable } from "./components/FileTable";
-import type { Sort, SortKey } from "./components/FileTable";
+import type { ContextPoint, Sort, SortKey } from "./components/FileTable";
 import { Icon } from "./components/Icon";
 import type { IconName } from "./components/Icon";
 import { ImageViewer } from "./components/ImageViewer";
@@ -17,6 +17,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { cachedLanguage, getLanguage, loadLanguage, observeTranslations, t, tp } from "./i18n";
 import { Toasts } from "./components/Toasts";
 import type { Toast, ToastTone } from "./components/Toasts";
+import { controllerModeEnabled } from "./lib/controller";
 import { breadcrumbs, formatSize, isArchive, isPackage, joinPath } from "./lib/format";
 
 const DEFAULT_PATH = "/";
@@ -40,6 +41,8 @@ interface MenuState {
   entry: DirEntry | null;
   x: number;
   y: number;
+  /** Opened by a touch/pen long-press rather than a mouse. */
+  touch?: boolean;
 }
 
 interface PromptState {
@@ -420,6 +423,21 @@ export default function App() {
     );
   };
 
+  // Select-all and clear-all also drive the pane's multi-select mode, so a
+  // controller/touch user does not have to find the separate toggle to keep
+  // toggling items after selecting everything.
+  const toggleAllLocal = () => {
+    const allSelected = localVisible.length > 0 && localVisible.every((entry) => selection.has(entry.name));
+    toggleAll(setSelection, localVisible)();
+    setLocalSelectMode(localVisible.length > 0 && !allSelected);
+  };
+
+  const toggleAllRemote = () => {
+    const allSelected = remoteVisible.length > 0 && remoteVisible.every((entry) => remoteSelection.has(entry.name));
+    toggleAll(setRemoteSelection, remoteVisible)();
+    setRemoteSelectMode(remoteVisible.length > 0 && !allSelected);
+  };
+
   const changeSort = (setter: (fn: (prev: Sort) => Sort) => void) => (key: SortKey) => {
     setter((current) => ({ key, dir: current.key === key && current.dir === "asc" ? "desc" : "asc" }));
   };
@@ -763,7 +781,7 @@ export default function App() {
 
         await api.move(items, path, { overwrite: true, skip: skipped });
       }
-      if (mode === "cut") setClipboard(null);
+      setClipboard(null);
       if (!conflicted)
         notify(tp(items.length > 1 ? "Pasted {n} items" : "Pasted {n} item", { n: items.length }), "success");
       refresh();
@@ -1146,14 +1164,20 @@ export default function App() {
 
   /* ---------- menus ---------- */
 
-  const openMenu = (pane: Pane, entry: DirEntry | null, event: ReactMouseEvent) => {
-    event.preventDefault();
+  const openMenu = (pane: Pane, entry: DirEntry | null, point: ContextPoint) => {
     setActivePane(pane);
     if (entry) {
-      if (pane === "local" && !selection.has(entry.name)) setSelection(new Set([entry.name]));
-      if (pane === "remote" && !remoteSelection.has(entry.name)) setRemoteSelection(new Set([entry.name]));
+      const current = pane === "local" ? selection : remoteSelection;
+      // The row's kebab (and keyboard context-menu key) should not throw away
+      // an existing multi-selection. Right-clicking an unselected row keeps
+      // the usual desktop behavior of selecting that row.
+      const keepMulti = Boolean(point.preserveSelection && current.size > 1);
+      if (!current.has(entry.name) && !keepMulti) {
+        if (pane === "local") setSelection(new Set([entry.name]));
+        else setRemoteSelection(new Set([entry.name]));
+      }
     }
-    setMenu({ pane, entry, x: event.clientX, y: event.clientY });
+    setMenu({ pane, entry, x: point.clientX, y: point.clientY, touch: point.touch });
   };
 
   const localMenu = (entry: DirEntry | null): MenuItem[] => {
@@ -1186,7 +1210,7 @@ export default function App() {
       items.push({ separator: true });
       items.push({ label: "Cut", icon: "cut", onSelect: cutSelection });
       items.push({ label: "Copy", icon: "copy", onSelect: copySelection });
-      if (clipboard) items.push({ label: "Paste", icon: "paste", onSelect: pasteClipboard });
+      items.push({ label: "Paste", icon: "paste", onSelect: pasteClipboard, disabled: !clipboard });
       items.push({ separator: true });
       items.push({ label: "Rename", icon: "rename", onSelect: renameSelection });
       items.push({ label: "Delete", icon: "trash", danger: true, onSelect: deleteSelection });
@@ -1200,9 +1224,9 @@ export default function App() {
     items.push({ label: "New folder", icon: "folderPlus", onSelect: newFolder });
     items.push({ label: "New file", icon: "file", onSelect: newLocalFile });
     items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
-    if (clipboard) items.push({ label: "Paste", icon: "paste", onSelect: pasteClipboard });
+    items.push({ label: "Paste", icon: "paste", onSelect: pasteClipboard, disabled: !clipboard });
     items.push({ label: "Refresh", icon: "refresh", onSelect: refresh });
-    items.push({ label: "Select all", icon: "selectAll", onSelect: toggleAll(setSelection, localVisible) });
+    items.push({ label: "Select all", icon: "selectAll", onSelect: toggleAllLocal });
     items.push({ separator: true });
     items.push({ label: "Install from URL", icon: "link", onSelect: () => { setUrlPrefill(""); setUrlMode("install"); } });
     items.push({ label: "Download from URL", icon: "link", onSelect: () => { setUrlPrefill(""); setUrlMode("download"); } });
@@ -1316,8 +1340,12 @@ export default function App() {
       items.push({ separator: true });
       items.push({ label: "Cut", icon: "cut", onSelect: () => copyRemoteItems("cut"), disabled: !canRemote(RA.CUT) });
       items.push({ label: "Copy", icon: "copy", onSelect: () => copyRemoteItems("copy"), disabled: !canRemote(RA.COPY) });
-      if (remoteClipboard)
-        items.push({ label: "Paste", icon: "paste", onSelect: pasteRemoteItems, disabled: !canRemote(RA.PASTE) });
+      items.push({
+        label: "Paste",
+        icon: "paste",
+        onSelect: pasteRemoteItems,
+        disabled: !remoteClipboard || !serverInfo || !canRemote(RA.PASTE),
+      });
       items.push({ separator: true });
       items.push({ label: "Rename", icon: "rename", onSelect: remoteRename, disabled: !canRemote(RA.RENAME) });
       items.push({ label: "Delete", icon: "trash", danger: true, onSelect: remoteDelete, disabled: !canRemote(RA.DELETE) });
@@ -1327,10 +1355,14 @@ export default function App() {
 
     items.push({ label: "New folder", icon: "folderPlus", onSelect: remoteNewFolder, disabled: !serverInfo || !canRemote(RA.NEW_FOLDER) });
     items.push({ label: "New file", icon: "file", onSelect: remoteNewFile, disabled: !serverInfo || !canRemote(RA.NEW_FILE) });
-    if (remoteClipboard)
-      items.push({ label: "Paste", icon: "paste", onSelect: pasteRemoteItems, disabled: !canRemote(RA.PASTE) });
+    items.push({
+      label: "Paste",
+      icon: "paste",
+      onSelect: pasteRemoteItems,
+      disabled: !remoteClipboard || !serverInfo || !canRemote(RA.PASTE),
+    });
     items.push({ label: "Refresh", icon: "refresh", onSelect: () => void loadRemote(remotePath), disabled: !serverInfo });
-    items.push({ label: "Select all", icon: "selectAll", onSelect: toggleAll(setRemoteSelection, remoteVisible) });
+    items.push({ label: "Select all", icon: "selectAll", onSelect: toggleAllRemote });
     items.push({ separator: true });
     items.push({ label: "Disconnect", icon: "server", onSelect: () => void disconnectRemote(), disabled: !serverInfo });
     return items;
@@ -1381,7 +1413,7 @@ export default function App() {
             <button
               type="button"
               onClick={(event) => setEzMenu({ x: event.clientX, y: event.clientY })}
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition hover:brightness-125 ${
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition hover:brightness-125 active:brightness-110 ${
                 ezremoteVersion === null
                   ? "border-abyss-600 bg-abyss-800 text-mist-500"
                   : ezremoteVersion
@@ -1436,7 +1468,7 @@ export default function App() {
           onFilter={setFilter}
           onSort={changeSort(setSort)}
           onToggle={(name, additive) => toggle(setSelection)(name, additive || localSelectMode)}
-          onToggleAll={toggleAll(setSelection, localVisible)}
+          onToggleAll={toggleAllLocal}
           selectMode={localSelectMode}
           onToggleSelectMode={() => setLocalSelectMode((value) => !value)}
           onOpen={(entry) => (entry.type === "dir" ? setPath(joinPath(path, entry.name)) : undefined)}
@@ -1482,7 +1514,7 @@ export default function App() {
           onFilter={setRemoteFilter}
           onSort={changeSort(setRemoteSort)}
           onToggle={(name, additive) => toggle(setRemoteSelection)(name, additive || remoteSelectMode)}
-          onToggleAll={toggleAll(setRemoteSelection, remoteVisible)}
+          onToggleAll={toggleAllRemote}
           selectMode={remoteSelectMode}
           onToggleSelectMode={() => setRemoteSelectMode((value) => !value)}
           onOpen={(entry) => (entry.type === "dir" ? void loadRemote(joinPath(remotePath, entry.name)) : undefined)}
@@ -1546,10 +1578,22 @@ export default function App() {
 
       {menu ? (
         <ContextMenu
+          key={`${menu.pane}:${menu.entry?.name ?? ""}:${menu.x}:${menu.y}`}
           x={menu.x}
           y={menu.y}
           items={menu.pane === "local" ? localMenu(menu.entry) : remoteMenu(menu.entry)}
+          touch={menu.touch}
           onClose={() => setMenu(null)}
+          onAfterSelect={() => {
+            if (!menu.entry) return;
+            if (menu.pane === "local") {
+              setSelection(new Set());
+              setLocalSelectMode(false);
+            } else {
+              setRemoteSelection(new Set());
+              setRemoteSelectMode(false);
+            }
+          }}
         />
       ) : null}
 
@@ -1874,7 +1918,7 @@ function HeaderButton({
     <button
       type="button"
       onClick={onClick}
-      className="relative flex items-center gap-1.5 rounded-lg border border-abyss-600 px-2.5 py-1.5 text-xs font-medium text-mist-300 transition hover:border-white/20 hover:bg-white/5 hover:text-mist-100"
+      className="relative flex items-center gap-1.5 rounded-lg border border-abyss-600 px-2.5 py-1.5 text-xs font-medium text-mist-300 transition hover:border-white/20 hover:bg-white/5 hover:text-mist-100 active:bg-white/10"
     >
       <Icon name={icon} size={18} className={busy ? "animate-pulse text-accent-200" : undefined} />
       {label ? <span className="hidden lg:inline">{t(label)}</span> : null}
@@ -1929,7 +1973,7 @@ function Panel({
   onDropItems?: (event: React.DragEvent) => void;
   onToggleAll: () => void;
   onOpen: (entry: DirEntry) => void;
-  onContext: (entry: DirEntry | null, event: ReactMouseEvent) => void;
+  onContext: (entry: DirEntry | null, point: ContextPoint) => void;
   onNavigate: (path: string) => void;
   onRefresh: () => void;
   selectMode?: boolean;
@@ -1957,7 +2001,7 @@ function Panel({
         >
           {t(label)}
         </span>
-        <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 text-xs">
+        <nav className="file-breadcrumbs flex min-w-0 flex-1 flex-wrap items-center gap-0.5 text-xs">
           {crumbs.length === 0 ? <span className="truncate text-mist-500">not connected</span> : null}
           {crumbs.map((crumb, index) => (
             <span key={crumb.path} className="flex items-center gap-0.5">
@@ -1981,7 +2025,7 @@ function Panel({
             onClick={onToggleSelectMode}
             title={selectMode ? "Stop selecting" : "Select multiple items"}
             aria-pressed={selectMode}
-            className={`rounded-md p-1 transition ${
+            className={`panel-icon-button rounded-md p-1 transition ${
               selectMode ? "bg-accent-500/20 text-accent-200" : "text-mist-500 hover:bg-white/10 hover:text-mist-100"
             }`}
           >
@@ -1993,9 +2037,22 @@ function Panel({
           onClick={onRefresh}
           title={`${t("Refresh")} ${t(label)}`}
           aria-label={`${t("Refresh")} ${t(label)}`}
-          className="rounded-md p-1 text-mist-500 transition hover:bg-white/10 hover:text-mist-100"
+          className="panel-icon-button rounded-md p-1 text-mist-500 transition hover:bg-white/10 hover:text-mist-100"
         >
           <Icon name="refresh" size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            onContext(null, { clientX: rect.left, clientY: rect.bottom });
+          }}
+          title={`${t("Actions")} ${t(label)}`}
+          aria-label={`${t("Actions")} ${t(label)}`}
+          aria-haspopup="menu"
+          className="panel-icon-button rounded-md p-1 text-mist-500 transition hover:bg-white/10 hover:text-mist-100"
+        >
+          <Icon name="more" size={14} />
         </button>
       </div>
 
@@ -2347,44 +2404,173 @@ function ConflictDialog({
   );
 }
 
-function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+function ContextMenu({
+  x,
+  y,
+  items,
+  touch,
+  onClose,
+  onAfterSelect,
+}: {
+  x: number;
+  y: number;
+  items: MenuItem[];
+  touch?: boolean;
+  onClose: () => void;
+  onAfterSelect?: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef(false);
+
   useEffect(() => {
-    const close = () => onClose();
+    restoreFocus.current = true;
+    const opener = document.activeElement;
+    const first = menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    first?.focus({ preventScroll: true });
+    return () => {
+      if (!restoreFocus.current) return;
+      if (opener instanceof HTMLElement && document.contains(opener)) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    const suppressNextClick = () => {
+      const swallow = (event: MouseEvent) => {
+        window.removeEventListener("click", swallow, true);
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      window.addEventListener("click", swallow, true);
+      // If the gesture produces no click (for example, a scroll), do not
+      // swallow a later, unrelated click.
+      window.setTimeout(() => window.removeEventListener("click", swallow, true), 700);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      // A press inside the menu stops propagation before reaching this window
+      // listener, so this is a press outside the menu.
+      restoreFocus.current = false;
+      onClose();
+      // Dismissing the menu must not also activate the element behind it.
+      if (event.button === 0) suppressNextClick();
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    window.addEventListener("mousedown", close);
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      // Scrolling the menu's own overflow should not dismiss it.
+      if (menuRef.current && target instanceof Node && menuRef.current.contains(target)) return;
+      restoreFocus.current = false;
+      onClose();
+    };
+    // pointerdown covers mouse, touch, and pen, and — unlike mousedown — it
+    // does not fire for the press that opened the menu before it mounted.
+    window.addEventListener("pointerdown", onPointerDown);
+    // Scroll events do not bubble, so listen in the capture phase. Any page or
+    // list scroll while the menu is open dismisses it.
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", close);
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
 
-  const left = Math.min(x, window.innerWidth - 240);
-  const top = Math.min(y, Math.max(8, window.innerHeight - 40 - items.length * 30));
+  // A long-press opens the menu while the finger is still down, so the release
+  // produces one last click at that spot. Swallow it before it can pick the
+  // item that just appeared under the finger.
+  useEffect(() => {
+    if (!touch) return;
+    let armed = true;
+    const onClickCapture = (event: MouseEvent) => {
+      if (!armed) return;
+      armed = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // Any fresh press means the long-press release is over; let it and its
+    // click through untouched.
+    const onPointerDown = () => {
+      armed = false;
+    };
+    const onKeyDown = () => {
+      armed = false;
+    };
+    window.addEventListener("click", onClickCapture, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("click", onClickCapture, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [touch]);
+
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  const controllerMode = controllerModeEnabled();
+  const large = coarse || Boolean(touch) || controllerMode;
+  const itemCount = items.filter((item) => !item.separator).length;
+  const separatorCount = items.length - itemCount;
+  const availableHeight = window.innerHeight - 16;
+  const preferredHeight = 40 + itemCount * (large ? 44 : 34) + separatorCount * 9;
+  // Long Actions menus should use the available viewport height in every
+  // browser. On the PS4 browser fall back to compact rows when even that is
+  // not enough for every item.
+  const compact = controllerMode && preferredHeight > availableHeight;
+  const height = 40 + itemCount * (compact ? 34 : large ? 44 : 34) + separatorCount * 9;
+  const width = Math.min(large ? 256 : 224, window.innerWidth - 16);
+  const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
+  // Touch lifts the menu above the finger so it does not cover the spot the
+  // user is still pressing; a mouse opens at the pointer as before.
+  const top = touch
+    ? Math.max(8, Math.min(y - height - 12, window.innerHeight - height - 8))
+    : Math.min(y, Math.max(8, window.innerHeight - height - 8));
 
   return (
     <div
-      className="fixed z-50 w-56 overflow-y-auto rounded-xl border border-abyss-600 bg-abyss-900/95 p-1 shadow-2xl shadow-black/60 backdrop-blur"
-      style={{ left, top, maxHeight: "70vh" }}
+      ref={menuRef}
+      role="menu"
+      aria-label={t("Actions")}
+      className={`fixed z-50 touch-manipulation overflow-y-auto rounded-xl border border-abyss-600 bg-abyss-900/95 p-1 shadow-2xl shadow-black/60 backdrop-blur ${large ? "w-64" : "w-56"}`}
+      style={{ left, top, maxHeight: "calc(100dvh - 16px)", maxWidth: "calc(100vw - 1rem)" }}
       onMouseDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+        if (buttons.length === 0) return;
+        event.preventDefault();
+        const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const next = current === -1 ? (step > 0 ? 0 : buttons.length - 1) : (current + step + buttons.length) % buttons.length;
+        buttons[next]?.focus({ preventScroll: true });
+      }}
     >
       {items.map((item, index) =>
         item.separator ? (
-          <div key={index} className="my-1 h-px bg-white/5" />
+          <div key={index} role="separator" className="my-1 h-px bg-white/5" />
         ) : (
           <button
             key={index}
             type="button"
+            role="menuitem"
             disabled={item.disabled}
             onClick={() => {
+              // In controller mode keep the user anchored in the list after an
+              // in-place action; dialogs focus themselves when they open.
+              restoreFocus.current = controllerModeEnabled();
               onClose();
               item.onSelect?.();
+              onAfterSelect?.();
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              item.danger ? "text-rose-400 hover:bg-rose-400/10" : "text-mist-300 hover:bg-white/5 hover:text-mist-100"
+            className={`flex w-full items-center gap-2 rounded-md text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              compact ? "px-2 py-1.5 text-xs" : large ? "min-h-11 px-3 py-2.5 text-sm" : "px-2 py-1.5 text-xs"
+            } ${
+              item.danger
+                ? "text-rose-400 hover:bg-rose-400/10 active:bg-rose-400/15"
+                : "text-mist-300 hover:bg-white/5 hover:text-mist-100 active:bg-white/10"
             }`}
           >
             {item.icon ? <Icon name={item.icon} size={14} /> : <span className="size-3.5" />}

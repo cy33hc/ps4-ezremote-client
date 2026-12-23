@@ -33,7 +33,8 @@ export type IconName =
   | "image"
   | "selectAll"
   | "sortAsc"
-  | "sortDesc";
+  | "sortDesc"
+  | "more";
 
 const PATHS: Record<IconName, string[]> = {
   folder: ["M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l1.8 2H18.5A2.5 2.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"],
@@ -72,6 +73,7 @@ const PATHS: Record<IconName, string[]> = {
   power: ["M12 3v9", "M18.4 6.6a9 9 0 1 1-12.8 0"],
   sortAsc: ["M8 6v12", "M4.5 14.5 8 18l3.5-3.5", "M14 8h6M14 12h4.5M14 16h3"],
   sortDesc: ["M8 18V6", "M4.5 9.5 8 6l3.5 3.5", "M14 8h3M14 12h4.5M14 16h6"],
+  more: ["M12 5.5v1.5", "M12 11v1.5", "M12 17v1.5"],
 };
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
