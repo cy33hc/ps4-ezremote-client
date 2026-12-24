@@ -1,5 +1,7 @@
 #include <stddef.h>
+#include <stdint.h>
 #include <orbis/Net.h>
+#include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/SystemService.h>
 #include <orbis/UserService.h>
@@ -9,6 +11,40 @@
 #include "daemon.h"
 #include "payload_loader.h"
 #include "orbis_jbc.h"
+
+typedef struct
+{
+    unsigned int size;
+    uint32_t userId;
+} SceShellUIUtilLaunchByUriParam;
+
+static int (*sceShellUIUtilInitialize)(void);
+static int (*sceShellUIUtilLaunchByUri)(const char *uri, SceShellUIUtilLaunchByUriParam *param);
+
+static int InitShellUIUtil(void)
+{
+    static int initialized = 0;
+    if (initialized)
+        return 0;
+
+    uint32_t handle = sceKernelLoadStartModule("/system/common/lib/libSceShellUIUtil.sprx", 0, NULL, 0, NULL, NULL);
+    if (handle == 0)
+        return -1;
+
+    sceKernelDlsym(handle, "sceShellUIUtilInitialize", (void **)&sceShellUIUtilInitialize);
+    if (sceShellUIUtilInitialize == NULL)
+        return -1;
+
+    sceKernelDlsym(handle, "sceShellUIUtilLaunchByUri", (void **)&sceShellUIUtilLaunchByUri);
+    if (sceShellUIUtilLaunchByUri == NULL)
+        return -1;
+
+    if (sceShellUIUtilInitialize() < 0)
+        return -1;
+
+    initialized = 1;
+    return 0;
+}
 
 static void GetAccountId(char *out, size_t cap)
 {
@@ -24,6 +60,22 @@ static void GetAccountId(char *out, size_t cap)
         return;
 
     snprintf(out, cap, "%llu", (unsigned long long)account_id);
+}
+
+static void LaunchWebUi()
+{
+    if (InitShellUIUtil() < 0)
+        return;
+
+    SceShellUIUtilLaunchByUriParam param;
+    param.size = sizeof(SceShellUIUtilLaunchByUriParam);
+
+    int32_t user_id = 0;
+    sceUserServiceGetForegroundUser(&user_id);
+    param.userId = (uint32_t)user_id;
+
+    const char *launch_uri = "pswebbrowser:search?url=http%3A%2F%2F127.0.0.1%3A8080%2Findex.html";
+    sceShellUIUtilLaunchByUri(launch_uri, &param);
 }
 
 int main(int argc, char *argv[])
@@ -62,6 +114,7 @@ int main(int argc, char *argv[])
 
         if (launch_daemon("EZRC00001"))
         {
+            LaunchWebUi();
             terminate_jbc();
             sceSystemServiceLoadExec("exit", NULL);
             return 0;
