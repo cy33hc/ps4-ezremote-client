@@ -4723,11 +4723,23 @@ namespace HttpServer
             delete(filehost);
 
 			size_t scheme_pos = download_url.find("://");
+			if (scheme_pos == std::string::npos)
+			{
+				activity.fail(lang_strings[STR_INVALID_URL]);
+				failed(res, 200, lang_strings[STR_INVALID_URL]);
+				return;
+			}
 			size_t root_pos = download_url.find("/", scheme_pos + 3);
+			if (root_pos == std::string::npos)
+			{
+				activity.fail(lang_strings[STR_INVALID_URL]);
+				failed(res, 200, lang_strings[STR_INVALID_URL]);
+				return;
+			}
 			std::string host = download_url.substr(0, root_pos);
 			std::string path = download_url.substr(root_pos);
-            pkg_header header;
-            uint64_t file_size;
+            pkg_header header = {};
+            uint64_t file_size = 0;
 
             BaseClient *baseclient = new BaseClient();
             baseclient->Connect(host, "", "");
@@ -4736,13 +4748,19 @@ namespace HttpServer
             {
                 activity.fail(baseclient->LastResponse());
                 failed(res, 200, baseclient->LastResponse());
+                delete baseclient;
                 return;
             }
-            baseclient->Head(path, &header, sizeof(pkg_header));
+            if (!baseclient->Head(path, &header, sizeof(pkg_header)))
+            {
+                activity.fail(lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
+                failed(res, 200, lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
+                delete baseclient;
+                return;
+            }
             baseclient->Size(path, &file_size);
 
             FileHost::AddCacheDownloadUrl(hash, download_url);
-            std::string title = INSTALLER::GetRemotePkgTitle(baseclient, path, &header);
 
             if (BE32(header.pkg_magic) == PKG_MAGIC)
             {
@@ -4766,11 +4784,13 @@ namespace HttpServer
 
                 if (enable_rpi && !use_disk_cache)
                 {
+                    std::string title = INSTALLER::GetRemotePkgTitle(baseclient, path, &header);
                     std::string bg_url;
                     if (INSTALLER::StoreFileHostBgData(hash, host, path, file_size).empty())
                     {
                         activity.fail("Could not save host data for background install");
                         failed(res, 200, "Could not save host data for background install");
+                        delete baseclient;
                         return;
                     }
 
