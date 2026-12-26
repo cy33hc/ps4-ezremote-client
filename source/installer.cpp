@@ -162,10 +162,18 @@ namespace INSTALLER
 
 	std::string GetRemotePkgTitle(RemoteClient *client, const std::string &path, pkg_header *header)
 	{
+		if (client == nullptr || header == nullptr || BE32(header->pkg_magic) != PKG_MAGIC)
+			return "";
+
 		size_t entry_count = BE32(header->pkg_entry_count);
+		if (entry_count == 0 || entry_count > ((size_t)-1 / sizeof(pkg_table_entry)))
+			return "";
+
 		uint32_t entry_table_offset = BE32(header->pkg_table_offset);
-		uint64_t entry_table_size = entry_count * sizeof(pkg_table_entry);
+		size_t entry_table_size = entry_count * sizeof(pkg_table_entry);
 		void *entry_table_data = malloc(entry_table_size);
+		if (entry_table_data == nullptr)
+			return "";
 
 		int ret = client->GetRange(path, entry_table_data, entry_table_size, entry_table_offset);
 		if (ret == 0)
@@ -193,6 +201,8 @@ namespace INSTALLER
 		if (param_sfo_offset > 0 && param_sfo_size > 0)
 		{
 			param_sfo_data = malloc(param_sfo_size);
+			if (param_sfo_data == nullptr)
+				return "";
 			int ret = client->GetRange(path, param_sfo_data, param_sfo_size, param_sfo_offset);
 			if (ret)
 			{
