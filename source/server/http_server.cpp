@@ -5003,6 +5003,10 @@ namespace HttpServer
         svr->set_mount_point("/", "/");
         #endif
 
+        // A stop requested before the socket came up (e.g. rest mode during asset caching) must end the blocking serve() too.
+        if (done)
+            return NULL;
+
         // Always reachable: the web UI is the only front end in headless mode
         // and there is no setting to turn the server off.
         svr->listen("0.0.0.0", http_server_port);

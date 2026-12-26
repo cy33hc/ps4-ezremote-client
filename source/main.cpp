@@ -43,6 +43,7 @@
 #include "activity.h"
 #include "daemon.h"
 #include "ui_state.h"
+#include "system_events.h"
 
 extern "C"
 {
@@ -179,6 +180,9 @@ static void Shutdown()
 		return;
 
 	done = true;
+
+	// The power state monitor may be the one that set done.
+	SystemEvents::Stop();
 
 	HttpServer::Stop();
 	if (g_http_started)
@@ -351,6 +355,9 @@ int main(int argc, char *argv[])
 
 		// No window appears, so say where the app went.
 		Util::Notify("%s", lang_strings[STR_HEADLESS_STARTED_MSG]);
+
+		// The headless daemon gets no system service event notifications, so poll the console state.
+		SystemEvents::Start();
 
 		ensure_ezremote_server();
 

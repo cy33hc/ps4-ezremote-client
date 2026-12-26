@@ -55,6 +55,7 @@ set(EZREMOTE_CLIENT_COMMON_SOURCES
   source/file_stream.cpp
   source/remote_pool.cpp
   source/ui_state.cpp
+  source/system_events.cpp
 )
 
 # Everything that needs SDL, ImGui or the app-only SDK libraries.
