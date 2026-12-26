@@ -4700,6 +4700,7 @@ namespace HttpServer
 
             if (!filehost->IsValidUrl())
             {
+                delete filehost;
                 failed(res, 200, lang_strings[STR_INVALID_URL]);
                 return;
             }
@@ -4716,6 +4717,7 @@ namespace HttpServer
             std::string download_url = filehost->GetDownloadUrl();
             if (download_url.empty())
             {
+                delete(filehost);
                 activity.fail(lang_strings[STR_CANT_EXTRACT_URL_MSG]);
                 failed(res, 200, lang_strings[STR_CANT_EXTRACT_URL_MSG]);
                 return;
@@ -4782,7 +4784,7 @@ namespace HttpServer
                     return;
                 }
 
-                if (enable_rpi && !use_disk_cache)
+                if (!use_disk_cache)
                 {
                     std::string title = INSTALLER::GetRemotePkgTitle(baseclient, path, &header);
                     std::string bg_url;
@@ -4808,7 +4810,7 @@ namespace HttpServer
                         return;
                     }
                 }
-                else if (enable_rpi && use_disk_cache && BE32(header.pkg_magic) == PKG_MAGIC)
+                else
                 {
                     // Takes ownership of baseclient for the streaming thread.
                     int ret = Actions::InstallPkgByStreaming(baseclient, path, download_url);
@@ -4845,16 +4847,20 @@ namespace HttpServer
                     if (Activities::Stopped())
                         FS::Rm(install_pkg_path.c_str());
 
+                    archive_read_free(entry->archive);
+                    free(entry);
+                    delete baseclient;
+
                     if (ret == 0)
                     {
                         activity.fail(lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
                         failed(res, 200, lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
-                        free(install_data);
                         return;
                     }
                 }
                 else
                 {
+                    delete baseclient;
                     activity.fail(lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
                     failed(res, 200, lang_strings[STR_FAIL_INSTALL_FROM_URL_MSG]);
                     return;
@@ -4911,6 +4917,7 @@ namespace HttpServer
 
             if (!filehost->IsValidUrl())
             {
+                delete filehost;
                 failed(res, 200, lang_strings[STR_INVALID_URL]);
                 return;
             }
@@ -4918,16 +4925,27 @@ namespace HttpServer
             std::string download_url = filehost->GetDownloadUrl();
             if (download_url.empty())
             {
+                delete filehost;
                 failed(res, 200, lang_strings[STR_CANT_EXTRACT_URL_MSG]);
                 return;
             }
             delete(filehost);
 
 			size_t scheme_pos = download_url.find("://");
+			if (scheme_pos == std::string::npos)
+			{
+				failed(res, 200, lang_strings[STR_INVALID_URL]);
+				return;
+			}
 			size_t root_pos = download_url.find("/", scheme_pos + 3);
+			if (root_pos == std::string::npos)
+			{
+				failed(res, 200, lang_strings[STR_INVALID_URL]);
+				return;
+			}
 			std::string host = download_url.substr(0, root_pos);
 			std::string path = download_url.substr(root_pos);
-            uint64_t file_size;
+            uint64_t file_size = 0;
 
             RemoteClient *baseclient = new BaseClient();
             baseclient->Connect(host, "", "");

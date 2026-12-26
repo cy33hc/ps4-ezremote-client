@@ -5,7 +5,7 @@
 #include "directhost.h"
 
 
-#define VALIDATION_REGEX "(.*)"
+#define VALIDATION_REGEX "https?://[^/?#\\s]+/[^\\s]*"
 
 DirectHost::DirectHost(const std::string &url) : FileHost(url)
 {

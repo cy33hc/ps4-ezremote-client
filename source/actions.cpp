@@ -2058,8 +2058,7 @@ namespace Actions
                 path = Util::ToLower(path);
                 if (path.size() > 4 && path.substr(path.size() - 4) == ".pkg")
                 {
-                    pkg_header header;
-                    memset(&header, 0, sizeof(header));
+                    pkg_header header = {};
 
                     if (RemotePool::CurrentClient()->Head(file.path, (void *)&header, sizeof(header)) == 0)
                         failed++;

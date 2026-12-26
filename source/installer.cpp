@@ -975,8 +975,12 @@ namespace INSTALLER
 			break;
 		default:
 			package_type = NULL;
+			pkg_data->stop_write_thread = true;
+			pkg_data->split_file->Close();
+			pthread_join(pkg_data->thread, NULL);
+			delete (pkg_data->split_file);
+			free(pkg_data);
 			return 0;
-			break;
 		}
 
 		if (flags & PKG_CONTENT_FLAGS_FIRST_PATCH ||
