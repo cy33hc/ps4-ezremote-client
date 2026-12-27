@@ -28,9 +28,12 @@ export interface DownloadUrlOptions {
 }
 
 export class ApiError extends Error {
-  constructor(message: string) {
+  code?: string;
+
+  constructor(message: string, code?: string) {
     super(message);
     this.name = "ApiError";
+    this.code = code;
   }
 }
 
@@ -66,9 +69,9 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 
   const result = (json as { result?: unknown }).result;
   if (result !== null && typeof result === "object" && !Array.isArray(result)) {
-    const envelope = result as { success?: boolean; error?: string | null };
+    const envelope = result as { success?: boolean; error?: string | null; code?: string };
     if (envelope.success === false) {
-      throw new ApiError(envelope.error || "Operation failed");
+      throw new ApiError(envelope.error || "Operation failed", envelope.code);
     }
   }
 
@@ -125,13 +128,19 @@ export async function install(items: string[]): Promise<void> {
   await request("/__local__/install", { items });
 }
 
-export async function extract(item: string, destination: string, folderName: string): Promise<void> {
-  await request("/__local__/extract", { item, destination, folderName });
+export async function extract(item: string, destination: string, folderName: string, password?: string): Promise<void> {
+  await request("/__local__/extract", { item, destination, folderName, password });
 }
 
 /** Extracts an archive that lives on the remote server into a local folder. */
-export async function extractRemote(site: string, item: string, destination: string, folderName: string): Promise<void> {
-  await request("/__remote__/extract", { site, item, destination, folderName });
+export async function extractRemote(
+  site: string,
+  item: string,
+  destination: string,
+  folderName: string,
+  password?: string,
+): Promise<void> {
+  await request("/__remote__/extract", { site, item, destination, folderName, password });
 }
 
 export async function chmod(path: string, rights: string): Promise<void> {

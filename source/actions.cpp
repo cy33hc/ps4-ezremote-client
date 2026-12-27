@@ -2458,8 +2458,8 @@ namespace Actions
             if (!it->isDir)
             {
                 Activities::ItemCurrent("\"" + std::string(it->path) + "\" to \"" + target + "\"");
-                int ret = ZipUtil::Extract(*it, target.c_str());
-                if (ret == 0)
+                int ret = ZipUtil::Extract(*it, target.c_str(), nullptr, nullptr, true);
+                if (ret != ZipUtil::EXTRACT_RESULT_OK)
                 {
                     sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name);
                     sceKernelUsleep(100000);
@@ -2508,8 +2508,8 @@ namespace Actions
             if (!it->isDir)
             {
                 Activities::ItemCurrent("\"" + std::string(it->path) + "\" to \"" + target + "\"");
-                int ret = ZipUtil::Extract(*it, target.c_str(), client.get());
-                if (ret == 0)
+                int ret = ZipUtil::Extract(*it, target.c_str(), client.get(), nullptr, true);
+                if (ret != ZipUtil::EXTRACT_RESULT_OK)
                 {
                     sprintf(status_message, "%s %s", lang_strings[STR_FAILED_TO_EXTRACT], it->name);
                     sceKernelUsleep(100000);

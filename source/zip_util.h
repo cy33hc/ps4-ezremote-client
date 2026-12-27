@@ -60,8 +60,17 @@ struct ArchiveEntry
 
 namespace ZipUtil
 {
+    enum ExtractResult
+    {
+        EXTRACT_RESULT_FAILED = 0,
+        EXTRACT_RESULT_OK = 1,
+        EXTRACT_RESULT_UNSUPPORTED = -1,
+        EXTRACT_RESULT_PASSWORD_REQUIRED = -2,
+        EXTRACT_RESULT_BAD_PASSWORD = -3
+    };
+
     int ZipAddPath(zipFile zf, const std::string &path, int filename_start, int level);
-    int Extract(const DirEntry &file, const std::string &dir, RemoteClient *client = nullptr);
+    int Extract(const DirEntry &file, const std::string &dir, RemoteClient *client = nullptr, const char *password = nullptr, bool allow_passphrase_prompt = false);
     ArchiveEntry *GetPackageEntry(const std::string &zip_file, RemoteClient *client = nullptr);
     ArchiveEntry *GetNextPackageEntry(ArchiveEntry *archive_entry);
 }
