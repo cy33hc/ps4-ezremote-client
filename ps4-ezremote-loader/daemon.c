@@ -1,20 +1,26 @@
 #include "daemon.h"
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <orbis/libkernel.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <orbis/SystemService.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "orbis_jbc.h"
+#include "payload_loader.h"
 
 #define LOADER_MAX_PATH 1024
 #define LOADER_APP_TITLE_ID "RMTC00001"
@@ -218,16 +224,29 @@ static bool IsDaemonOutdated(const char *title_id, const char *eboot_name)
 {
     char daemon_path[LOADER_MAX_PATH];
     char dest_md5[LOADER_MAX_PATH];
+    char dest_eboot[LOADER_MAX_PATH];
     char app0[LOADER_MAX_PATH];
     char app0_daemon[LOADER_MAX_PATH];
     char src_md5[LOADER_MAX_PATH];
+    char src_self[LOADER_MAX_PATH];
 
     JoinPath(daemon_path, sizeof(daemon_path), LOADER_DAEMON_PATH, title_id);
     JoinPath(dest_md5, sizeof(dest_md5), daemon_path, "eboot.md5");
+    JoinPath(dest_eboot, sizeof(dest_eboot), daemon_path, "eboot.bin");
     JoinPath(app0, sizeof(app0), "/mnt/sandbox/pfsmnt/" LOADER_APP_TITLE_ID "-app0", NULL);
     JoinPath(app0_daemon, sizeof(app0_daemon), app0, "daemon");
     JoinPath(src_md5, sizeof(src_md5), app0_daemon, eboot_name);
     AppendSuffix(src_md5, sizeof(src_md5), ".md5");
+    JoinPath(src_self, sizeof(src_self), app0_daemon, eboot_name);
+    AppendSuffix(src_self, sizeof(src_self), ".self");
+
+    // Guard against a stale eboot.md5 by also checking the installed binary's size.
+    struct stat dest_st;
+    struct stat src_st;
+    if (stat(dest_eboot, &dest_st) != 0 || stat(src_self, &src_st) != 0)
+        return true;
+    if (dest_st.st_size != src_st.st_size)
+        return true;
 
     if (!FileExists(dest_md5) || !FileExists(src_md5))
         return true;
@@ -467,4 +486,161 @@ int update_assets(const char *title_id, const char *eboot_name)
     }
 
     return 1;
+}
+
+// Reads an int setting from config.ini.
+static int ReadConfigInt(const char *section, const char *key, int fallback)
+{
+    int fd = open("/data/ezremote-client/config.ini", O_RDONLY);
+    if (fd < 0)
+        return fallback;
+
+    char buffer[4096];
+    ssize_t len = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if (len <= 0)
+        return fallback;
+    buffer[len] = '\0';
+
+    bool in_section = false;
+    int result = fallback;
+
+    char *line = buffer;
+    while (line != NULL && *line != '\0')
+    {
+        char *next = strchr(line, '\n');
+        if (next != NULL)
+            *next++ = '\0';
+
+        while (*line == ' ' || *line == '\t' || *line == '\r')
+            line++;
+        char *end = line + strlen(line);
+        while (end > line && (end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t'))
+            *--end = '\0';
+
+        if (*line == '[' && end > line && end[-1] == ']')
+        {
+            *--end = '\0';
+            in_section = strcasecmp(line + 1, section) == 0;
+        }
+        else if (in_section)
+        {
+            char *equals = strchr(line, '=');
+            if (equals != NULL)
+            {
+                *equals++ = '\0';
+                if (strcasecmp(line, key) == 0)
+                {
+                    result = atoi(equals);
+                    break;
+                }
+            }
+        }
+
+        line = next;
+    }
+
+    return result;
+}
+
+// Mirrors update_assets()' staleness check.
+bool daemon_needs_update(const char *title_id, const char *eboot_name)
+{
+    char daemon_path[LOADER_MAX_PATH];
+    char dest_eboot[LOADER_MAX_PATH];
+    char app0[LOADER_MAX_PATH];
+    char src_version[LOADER_MAX_PATH];
+    char dest_version[LOADER_MAX_PATH];
+    char dest_assets[LOADER_MAX_PATH];
+
+    JoinPath(daemon_path, sizeof(daemon_path), LOADER_DAEMON_PATH, title_id);
+    JoinPath(dest_eboot, sizeof(dest_eboot), daemon_path, "eboot.bin");
+    JoinPath(app0, sizeof(app0), "/mnt/sandbox/pfsmnt/" LOADER_APP_TITLE_ID "-app0", NULL);
+    JoinPath(src_version, sizeof(src_version), app0, "version.txt");
+    JoinPath(dest_version, sizeof(dest_version), daemon_path, "version.txt");
+    JoinPath(dest_assets, sizeof(dest_assets), daemon_path, "assets");
+
+    bool daemon_missing = !FileExists(dest_eboot) || IsDaemonOutdated(title_id, eboot_name);
+    bool assets_outdated = false;
+    if (FileExists(src_version))
+    {
+        char src_ver[128];
+        char dst_ver[128];
+        ReadVersion(src_version, src_ver, sizeof(src_ver));
+        ReadVersion(dest_version, dst_ver, sizeof(dst_ver));
+        assets_outdated = strcmp(src_ver, dst_ver) != 0 || !FolderExists(dest_assets);
+    }
+
+    return daemon_missing || assets_outdated;
+}
+
+// Sends a local HTTP GET and returns the status code, or -1 on failure.
+static int LocalHttpGet(uint16_t port, const char *path)
+{
+    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sockfd < 0)
+        return -1;
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+
+    if (connect(sockfd, (struct sockaddr *)&addr, sizeof(addr)) != 0)
+    {
+        close(sockfd);
+        return -1;
+    }
+
+    char request[256];
+    int len = snprintf(request, sizeof(request), "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", path);
+    if (len > 0)
+        (void)write(sockfd, request, (size_t)len);
+
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    char response[128];
+    ssize_t got = read(sockfd, response, sizeof(response) - 1);
+    close(sockfd);
+    if (got <= 0)
+        return -1;
+    response[got] = '\0';
+
+    char *space = strchr(response, ' ');
+    if (space == NULL)
+        return -1;
+    return atoi(space + 1);
+}
+
+// Stops the running daemon and waits for it to exit.
+bool stop_daemon(void)
+{
+    int port = ReadConfigInt("HttpServer", "http_server_port", 8080);
+
+    if (!IsPortOpen("127.0.0.1", (uint16_t)port, 1))
+        return true; // Not running.
+
+    int status = LocalHttpGet((uint16_t)port, "/stop");
+    if (status != 200)
+        return false;
+
+    // Wait for the port to close, then let Shutdown() finish.
+    bool closed = false;
+    for (int i = 0; i < 60; i++)
+    {
+        usleep(100 * 1000);
+        if (!IsPortOpen("127.0.0.1", (uint16_t)port, 0))
+        {
+            closed = true;
+            break;
+        }
+    }
+    if (closed)
+        usleep(6500 * 1000);
+
+    return closed && !IsPortOpen("127.0.0.1", (uint16_t)port, 0);
 }

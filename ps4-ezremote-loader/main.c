@@ -12,6 +12,9 @@
 #include "payload_loader.h"
 #include "orbis_jbc.h"
 
+// Frees the loader's libc heap ("User Mem") so the daemon can create its own.
+void malloc_finalize(void);
+
 typedef struct
 {
     unsigned int size;
@@ -102,17 +105,35 @@ int main(int argc, char *argv[])
 
     if (is_headless_mode())
     {
-        int updated = update_assets("EZRC00001", "ezremote_client_webui");
-        if (updated < 0)
+        // Stop an outdated daemon before updating its files.
+        bool update_allowed = true;
+        if (daemon_needs_update(EZREMOTE_LOADER_DAEMON_TITLE, EZREMOTE_LOADER_DAEMON_EBOOT))
         {
-            Notify("Failed to update ezRemote Client browse mode assets");
-        }
-        else if (updated > 0)
-        {
-            Notify("ezRemote Client browse mode assets updated");
+            update_allowed = stop_daemon();
+            if (!update_allowed)
+                Notify("Stop the running ezRemote Client first, then relaunch to update the assets");
         }
 
-        if (launch_daemon("EZRC00001"))
+        if (update_allowed)
+        {
+            int updated = update_assets(EZREMOTE_LOADER_DAEMON_TITLE, EZREMOTE_LOADER_DAEMON_EBOOT);
+            // update_assets() initializes the libc heap when it does work.
+            bool heap_used = updated != 0;
+            if (updated < 0)
+            {
+                Notify("Failed to update ezRemote Client browse mode assets");
+            }
+            else if (updated > 0)
+            {
+                Notify("ezRemote Client browse mode assets updated");
+            }
+
+            // Release the heap before the daemon starts.
+            if (heap_used)
+                malloc_finalize();
+        }
+
+        if (launch_daemon(EZREMOTE_LOADER_DAEMON_TITLE))
         {
             LaunchWebUi();
             terminate_jbc();

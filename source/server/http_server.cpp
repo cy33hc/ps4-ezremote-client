@@ -4983,11 +4983,11 @@ namespace HttpServer
                 return Server::HandlerResponse::Unhandled;
 
             const std::string path = req.path;
-            if (path == "/__local__/auth" || path == "/__local__/login" || path == "/__local__/lang")
+            // /stop stays session-free so the launcher can stop the daemon.
+            if (path == "/__local__/auth" || path == "/__local__/login" || path == "/__local__/lang" || path == "/stop")
                 return Server::HandlerResponse::Unhandled;
 
-            // /stop shuts the client down, so it needs a session as well.
-            if (path.rfind("/__local__/", 0) != 0 && path.rfind("/__remote__", 0) != 0 && path != "/stop")
+            if (path.rfind("/__local__/", 0) != 0 && path.rfind("/__remote__", 0) != 0)
                 return Server::HandlerResponse::Unhandled;
 
             if (WebSessionValid(req))

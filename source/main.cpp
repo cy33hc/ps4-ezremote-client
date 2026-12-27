@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <atomic>
+#include <thread>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -245,6 +246,12 @@ bool headless_mode = false;
 
 int main(int argc, char *argv[])
 {
+    // Pre-initialize libc++ thread-local data on a single thread first.
+    {
+        std::thread warmup([] {});
+        warmup.join();
+    }
+
 	// dbglogger_init();
 	// dbglogger_log("If you see this you've set up dbglogger correctly.");
 
