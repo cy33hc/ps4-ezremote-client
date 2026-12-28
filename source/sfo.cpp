@@ -6,7 +6,7 @@ static constexpr uint32_t SFO_MAGIC = 0x46535000;
 namespace SFO {
     const char* GetString(const char* buffer, size_t size, const char *name)
     {
-        if (size < sizeof(SfoHeader))
+        if (buffer == nullptr || name == nullptr || size < sizeof(SfoHeader))
             return nullptr;
 
         const SfoHeader* header = reinterpret_cast<const SfoHeader*>(buffer);
@@ -16,23 +16,43 @@ namespace SFO {
         if (header->magic != SFO_MAGIC)
             return nullptr;
 
-        if (size < sizeof(SfoHeader) + header->count * sizeof(SfoEntry))
+        if (header->count > (size - sizeof(SfoHeader)) / sizeof(SfoEntry))
+            return nullptr;
+
+        if (header->keyofs > size || header->valofs > size)
             return nullptr;
 
         for (uint32_t i = 0; i < header->count; i++) {
-            const char* key = reinterpret_cast<const char*>(buffer + header->keyofs + entries[i].nameofs);
+            if (entries[i].nameofs >= size - header->keyofs)
+                continue;
+
+            size_t key_offset = static_cast<size_t>(header->keyofs) + entries[i].nameofs;
+            const char* key = buffer + key_offset;
+            if (memchr(key, '\0', size - key_offset) == nullptr)
+                continue;
+
             if (strcmp(key, name) == 0)
-                return reinterpret_cast<const char*>(buffer + header->valofs + entries[i].dataofs);
+            {
+                if (entries[i].dataofs >= size - header->valofs)
+                    return nullptr;
+
+                size_t val_offset = static_cast<size_t>(header->valofs) + entries[i].dataofs;
+                const char* value = buffer + val_offset;
+                if (memchr(value, '\0', size - val_offset) == nullptr)
+                    return nullptr;
+
+                return value;
+            }
         }
         
-        return {};
+        return nullptr;
     }
 
     std::map<std::string, std::string> GetParams(const char* buffer, size_t size)
     {
         std::map<std::string, std::string> out;
 
-        if (size < sizeof(SfoHeader))
+        if (buffer == nullptr || size < sizeof(SfoHeader))
             return out;
 
         const SfoHeader* header = reinterpret_cast<const SfoHeader*>(buffer);
@@ -42,20 +62,39 @@ namespace SFO {
         if (header->magic != SFO_MAGIC)
             return out;
 
-        if (size < sizeof(SfoHeader) + header->count * sizeof(SfoEntry))
+        if (header->count > (size - sizeof(SfoHeader)) / sizeof(SfoEntry))
+            return out;
+
+        if (header->keyofs > size || header->valofs > size)
             return out;
 
         for (uint32_t i = 0; i < header->count; i++) {
-            const char* key = reinterpret_cast<const char*>(buffer + header->keyofs + entries[i].nameofs);
+            if (entries[i].nameofs >= size - header->keyofs)
+                continue;
+
+            size_t key_offset = static_cast<size_t>(header->keyofs) + entries[i].nameofs;
+            const char* key = buffer + key_offset;
+            if (memchr(key, '\0', size - key_offset) == nullptr)
+                continue;
+
+            if (entries[i].dataofs >= size - header->valofs)
+                continue;
+
+            size_t val_offset = static_cast<size_t>(header->valofs) + entries[i].dataofs;
             if (entries[i].type == 2)
             {
-                const char* value = reinterpret_cast<const char*>(buffer + header->valofs + entries[i].dataofs);
+                const char* value = buffer + val_offset;
+                if (memchr(value, '\0', size - val_offset) == nullptr)
+                    continue;
                 out.insert(std::make_pair(key, value));
             }
             else
             {
-                uint32_t *value = (uint32_t *)(buffer + header->valofs + entries[i].dataofs);
-                out.insert(std::make_pair(key, std::to_string(*value)));
+                if (size - val_offset < sizeof(uint32_t))
+                    continue;
+                uint32_t value = 0;
+                memcpy(&value, buffer + val_offset, sizeof(value));
+                out.insert(std::make_pair(key, std::to_string(value)));
             }
         }
 
