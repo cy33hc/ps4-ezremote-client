@@ -1414,6 +1414,11 @@ namespace INSTALLER
 		std::vector<char> sfo = FS::Load(TMP_SFO_PATH);
 		const char *category = SFO::GetString(sfo.data(), sfo.size(), "CATEGORY");
 
+		if (category == nullptr)
+		{
+			return false;
+		}
+
 		if (strcmp(category, "ac") == 0 && BE64(pkg_header->pkg_size) == 0)
 		{
 			return false;
