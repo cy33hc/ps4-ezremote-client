@@ -438,6 +438,11 @@ int BaseClient::Head(const std::string &path, void *buffer, uint64_t len)
         memcpy(buffer, body.data(), len);
         return 1;
     }
+    else if (body.size() >= len)
+    {
+        memcpy(buffer, body.data(), len);
+        return 1;
+    }
     else
     {
         sprintf(this->response, "%s", httplib::to_string(res.error()).c_str());

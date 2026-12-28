@@ -107,7 +107,7 @@ int WebDAVClient::Size(const std::string &path, uint64_t *size)
             for (auto response : responses)
             {
                 pugi::xml_node href = response.node().select_node("*[local-name()='href']").node();
-                std::string resource_path = httplib::detail::decode_url(href.first_child().value(), true);
+                std::string resource_path = httplib::detail::decode_url(href.first_child().value(), false);
 
                 auto target_path_without_sep = GetFullPath(path);
                 if (!target_path_without_sep.empty() && target_path_without_sep.back() == '/')
@@ -154,7 +154,7 @@ std::vector<DirEntry> WebDAVClient::ListDir(const std::string &path)
         for (auto response : responses)
         {
             pugi::xml_node href = response.node().select_node("*[local-name()='href']").node();
-            std::string resource_path = httplib::detail::decode_url(href.first_child().value(), true);
+            std::string resource_path = httplib::detail::decode_url(href.first_child().value(), false);
 
             auto target_path_without_sep = GetFullPath(path);
             if (!target_path_without_sep.empty() && target_path_without_sep.back() == '/')
