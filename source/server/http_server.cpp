@@ -4434,7 +4434,7 @@ namespace HttpServer
 
             // One activity for the whole batch, so cancelling stops every file
             // instead of just the one being written.
-            Activities::Guard activity(ACTIVITY_DOWNLOAD, STR_DOWNLOADING, ACTIVITY_WEB, ACTIVITY_LOCAL);
+            Activities::Guard activity(ACTIVITY_DOWNLOAD, STR_COMPRESS_FOR_DL_MSG, ACTIVITY_WEB, ACTIVITY_LOCAL);
 
             zipFile zf = zipOpen64(zip_file.c_str(), APPEND_STATUS_CREATE);
             if (zf != NULL)

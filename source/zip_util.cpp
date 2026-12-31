@@ -191,46 +191,103 @@ namespace ZipUtil
         return 1;
     }
 
-    int ZipAddPath(zipFile zf, const std::string &path, int filename_start, int level)
+    static int ZipAddPathRec(zipFile zf, const std::string &path, int filename_start, int level, std::vector<std::string> &visited)
     {
+        char *resolved = realpath(path.c_str(), NULL);
+        if (resolved != NULL)
+            visited.push_back(resolved);
+
         DIR *dfd = opendir(path.c_str());
         if (dfd != NULL)
         {
             int ret = ZipAddFolder(zf, path, filename_start, level);
             if (ret <= 0)
+            {
+                closedir(dfd);
+                if (resolved != NULL)
+                {
+                    visited.pop_back();
+                    free(resolved);
+                }
                 return ret;
+            }
 
             struct dirent *dirent;
             do
             {
                 dirent = readdir(dfd);
                 if (Activities::Stopped())
+                {
+                    closedir(dfd);
+                    if (resolved != NULL)
+                    {
+                        visited.pop_back();
+                        free(resolved);
+                    }
                     return 1;
+                }
                 if (dirent != NULL && strcmp(dirent->d_name, ".") != 0 && strcmp(dirent->d_name, "..") != 0)
                 {
                     int new_path_length = path.length() + strlen(dirent->d_name) + 2;
                     char *new_path = (char *)malloc(new_path_length);
                     snprintf(new_path, new_path_length, "%s%s%s", path.c_str(), FS::hasEndSlash(path.c_str()) ? "" : "/", dirent->d_name);
 
+                    int is_dir = dirent->d_type == DT_DIR;
+                    if (dirent->d_type == DT_UNKNOWN || dirent->d_type == DT_LNK)
+                    {
+                        struct stat entry_stat;
+                        if (stat(new_path, &entry_stat) == 0)
+                            is_dir = S_ISDIR(entry_stat.st_mode);
+                    }
+
                     int ret = 0;
 
-                    if (dirent->d_type & DT_DIR)
+                    if (is_dir)
                     {
-                        ret = ZipAddPath(zf, new_path, filename_start, level);
+                        int cycle = 0;
+                        char *child_resolved = realpath(new_path, NULL);
+                        if (child_resolved != NULL)
+                        {
+                            for (std::vector<std::string>::iterator v = visited.begin(); v != visited.end(); ++v)
+                            {
+                                if (*v == child_resolved)
+                                {
+                                    cycle = 1;
+                                    break;
+                                }
+                            }
+                            free(child_resolved);
+                        }
+
+                        if (cycle)
+                        {
+                            free(new_path);
+                            continue;
+                        }
+
+                        ret = ZipAddPathRec(zf, new_path, filename_start, level, visited);
+                        free(new_path);
+
+                        // Some folders are protected and return 0x80010001. Bypass them
+                        if (ret <= 0)
+                            continue;
                     }
                     else
                     {
                         sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], new_path);
                         ret = ZipAddFile(zf, new_path, filename_start, level);
-                    }
+                        free(new_path);
 
-                    free(new_path);
-
-                    // Some folders are protected and return 0x80010001. Bypass them
-                    if (ret <= 0)
-                    {
-                        closedir(dfd);
-                        return ret;
+                        if (ret <= 0)
+                        {
+                            closedir(dfd);
+                            if (resolved != NULL)
+                            {
+                                visited.pop_back();
+                                free(resolved);
+                            }
+                            return ret;
+                        }
                     }
                 }
             } while (dirent != NULL);
@@ -240,10 +297,27 @@ namespace ZipUtil
         else
         {
             sprintf(activity_message, "%s %s", lang_strings[STR_COMPRESSING], path.c_str());
-            return ZipAddFile(zf, path, filename_start, level);
+            int ret = ZipAddFile(zf, path, filename_start, level);
+            if (resolved != NULL)
+            {
+                visited.pop_back();
+                free(resolved);
+            }
+            return ret;
         }
 
+        if (resolved != NULL)
+        {
+            visited.pop_back();
+            free(resolved);
+        }
         return 1;
+    }
+
+    int ZipAddPath(zipFile zf, const std::string &path, int filename_start, int level)
+    {
+        std::vector<std::string> visited;
+        return ZipAddPathRec(zf, path, filename_start, level, visited);
     }
 
     /* duplicate a path name, possibly converting to lower case */

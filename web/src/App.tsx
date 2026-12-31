@@ -587,11 +587,13 @@ export default function App() {
       notify("Select something to download", "error");
       return;
     }
-    if (localSelected.length === 1) {
+    if (localSelected.length === 1 && localSelected[0].type !== "dir") {
       api.triggerDownload(api.downloadFileUrl(joinPath(path, localSelected[0].name)));
       return;
     }
-    api.triggerDownload(api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), "ezremote-client.zip"));
+    const toFilename =
+      localSelected.length === 1 ? `${localSelected[0].name}.zip` : "ezremote-client.zip";
+    api.triggerDownload(api.downloadMultipleUrl(localSelected.map((entry) => joinPath(path, entry.name)), toFilename));
   };
 
   const installSelection = () => {
@@ -1233,6 +1235,7 @@ export default function App() {
     if (entry) {
       if (entry.type === "dir") {
         items.push({ label: "Open", icon: "folder", onSelect: () => setPath(joinPath(path, entry.name)) });
+        items.push({ label: "Download from PS4", icon: "download", onSelect: downloadSelection });
         items.push({ label: "Install package", icon: "install", onSelect: installSelection });
         items.push({ label: "Upload to PS4", icon: "upload", onSelect: () => uploadRef.current?.click() });
         items.push({ label: "Install from URL", icon: "link", onSelect: () => { setUrlPrefill(""); setUrlMode("install"); } });

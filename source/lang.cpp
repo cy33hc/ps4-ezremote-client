@@ -221,6 +221,7 @@ char lang_strings[LANG_STRINGS_NUM][LANG_STR_SIZE] = {
 	"Parallel download threads",																								  // STR_PARALLEL_DOWNLOAD_THREADS
 	"Reduce the threads if downloads fail",																  // STR_DOWNLOAD_THREADS_TOOLTIP
 	"Pending",																								  // STR_PENDING
+	"Compressing items into zip for download",								  // STR_COMPRESS_FOR_DL_MSG
 };
 
 bool needs_extended_font = false;
