@@ -3,6 +3,10 @@
 
 #include "filehost.h"
 
+// Shared with FileHost::getFileHost (filehost.cpp) so the factory and
+// PixelDrainHost::IsValidUrl validate the same URL pattern.
+#define PIXELDRAIN_REGEX "https:\\/\\/pixeldrain\\.com\\/u\\/(.*)"
+
 class PixelDrainHost : public FileHost
 {
 public:

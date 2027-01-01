@@ -51,6 +51,12 @@ int BaseClient::Connect(const std::string &url, const std::string &username, con
         this->host_url = url.substr(0, root_pos);
         this->base_path = url.substr(root_pos);
     }
+
+    // Default the referer to the connected server's origin unless the caller
+    // has already set one explicitly.
+    if (this->referer.empty())
+        this->referer = this->host_url;
+
     client = new httplib::Client(this->host_url);
     if (username.length() > 0)
         client->set_basic_auth(username, password);
@@ -59,6 +65,8 @@ int BaseClient::Connect(const std::string &url, const std::string &username, con
     client->set_connection_timeout(30);
     client->set_read_timeout(30);
     client->enable_server_certificate_verification(false);
+    if (!this->referer.empty())
+        client->set_default_headers({{"Referer", this->referer}});
 
     if (!send_ping)
         this->connected = true;
@@ -79,6 +87,11 @@ int BaseClient::Connect(const std::string &url, const std::string &api_key)
         this->base_path = url.substr(root_pos);
     }
 
+    // Default the referer to the connected server's origin unless the caller
+    // has already set one explicitly.
+    if (this->referer.empty())
+        this->referer = scheme_host_port;
+
     client = new httplib::Client(scheme_host_port);
     if (api_key.length() > 0)
         client->set_bearer_token_auth(api_key);
@@ -87,6 +100,8 @@ int BaseClient::Connect(const std::string &url, const std::string &api_key)
     client->set_connection_timeout(30);
     client->set_read_timeout(30);
     client->enable_server_certificate_verification(false);
+    if (!this->referer.empty())
+        client->set_default_headers({{"Referer", this->referer}});
     if (Ping())
         this->connected = true;
     return 1;

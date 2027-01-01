@@ -7,15 +7,14 @@
 #include "pixeldrain.h"
 
 
-#define VALIDATION_REGEX "https:\\/\\/pixeldrain\\.com\\/u\\/(.*)"
-
 PixelDrainHost::PixelDrainHost(const std::string &url) : FileHost(url)
 {
+    SetReferer(UrlOrigin(url));
 }
 
 bool PixelDrainHost::IsValidUrl()
 {
-    std::regex re(VALIDATION_REGEX);
+    std::regex re(PIXELDRAIN_REGEX);
 
     if (std::regex_match(url, re))
         return true;
@@ -24,7 +23,7 @@ bool PixelDrainHost::IsValidUrl()
 
 std::string PixelDrainHost::GetDownloadUrl()
 {
-    std::regex re(VALIDATION_REGEX);
+    std::regex re(PIXELDRAIN_REGEX);
     std::smatch matches;
 
     if(std::regex_search(url, matches, re))

@@ -3,6 +3,9 @@
 
 #include "filehost.h"
 
+// Shared with FileHost::getFileHost (filehost.cpp) and FichierHost::IsValidUrl.
+#define FICHIER_REGEX "https:\\/\\/1fichier\\.com\\/(.*)"
+
 class FichierHost : public FileHost
 {
 public:

@@ -50,6 +50,20 @@ public:
     ClientType clientType();
     uint32_t SupportedActions();
     void SetClientPathEncoding(bool enabled);
+    void SetReferer(const std::string &referer)
+    {
+        this->referer = referer;
+        // Keep an already-connected client in sync, so the referer can be
+        // set before or after Connect.
+        if (client != nullptr)
+        {
+            httplib::Headers headers;
+            if (!referer.empty())
+                headers.insert(std::make_pair("Referer", referer));
+            client->set_default_headers(std::move(headers));
+        }
+    }
+    std::string GetReferer() { return this->referer; }
     bool SupportsRange(const std::string &path);
     static std::string Escape(const std::string &url);
     static std::string UnEscape(const std::string &url);
@@ -60,6 +74,7 @@ protected:
     httplib::Client *client;
     std::string base_path;
     std::string host_url;
+    std::string referer;
     char response[512];
     bool connected = false;
     // Set by Size() from the server's Accept-Ranges / Content-Range reply.

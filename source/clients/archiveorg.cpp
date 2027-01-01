@@ -55,6 +55,7 @@ int ArchiveOrgClient::Connect(const std::string &url, const std::string &usernam
     client->set_connection_timeout(30);
     client->set_read_timeout(30);
     client->enable_server_certificate_verification(false);
+    client->set_default_headers({{"Referer", this->host_url}});
 
     this->cookies = {
         {"donation-identifier", GenerateRandomId(32)},

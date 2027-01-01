@@ -31,6 +31,7 @@ int GithubClient::Connect(const std::string &url, const std::string &username, c
     client->set_connection_timeout(10);
     client->set_read_timeout(30);
     client->enable_server_certificate_verification(false);
+    client->set_default_headers({{"Referer", "https://github.com"}});
     m_client.Connect(this->m_download_url, "", "");
     m_client.SetClientPathEncoding(false);
 

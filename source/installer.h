@@ -170,7 +170,7 @@ namespace INSTALLER
     // install for a site that is not the console's current selection.
     std::string getRemoteUrl(RemoteSettings *settings, RemoteClient *client, const std::string path, uint64_t size, bool encodeUrl = false);
     std::string StoreFileHostBgData(const std::string &hash, const std::string &host,
-                                    const std::string &path, uint64_t size);
+                                    const std::string &path, uint64_t size, const std::string &referer);
     int InstallRemotePkg(const std::string &path, pkg_header *header, std::string title, bool prompt = false);
     int InstallLocalPkg(const std::string &path);
     int InstallLocalPkg(const std::string &path, pkg_header *header, bool remove_after_install = false);

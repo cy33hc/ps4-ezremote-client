@@ -3,6 +3,10 @@
 
 #include "filehost.h"
 
+// Shared with FileHost::getFileHost (filehost.cpp) so the factory and
+// MediaFireHost::IsValidUrl validate the same URL pattern.
+#define MEDIAFIRE_REGEX "https:\\/\\/www\\.mediafire\\.com\\/file\\/(.*)\\/(.*)\\/file"
+
 class MediaFireHost : public FileHost
 {
 public:

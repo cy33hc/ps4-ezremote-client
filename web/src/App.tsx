@@ -2826,7 +2826,7 @@ const URL_OPTIONS_KEY = "ezremote.urlOptions";
 
 type DebridChoice = "none" | "alldebrid" | "realdebrid";
 
-function loadUrlOptions(): { debrid: DebridChoice; rpi: boolean; diskCache: boolean } {
+function loadUrlOptions(): { debrid: DebridChoice; rpi: boolean; diskCache: boolean; maxRetries: string; numThreads: string } {
   try {
     const raw = window.localStorage.getItem(URL_OPTIONS_KEY);
     if (raw) {
@@ -2835,13 +2835,24 @@ function loadUrlOptions(): { debrid: DebridChoice; rpi: boolean; diskCache: bool
         realdebrid: boolean;
         rpi: boolean;
         diskCache: boolean;
+        maxRetries: string;
+        numThreads: string;
       }>;
       const debrid: DebridChoice =
         parsed.alldebrid === true ? "alldebrid" : parsed.realdebrid === true ? "realdebrid" : "none";
       const rpi = parsed.rpi === true;
       // The disk cache is only meaningful with RPI, so a stale pair cannot
       // bring it back on its own.
-      return { debrid, rpi, diskCache: rpi && parsed.diskCache === true };
+      return {
+        debrid,
+        rpi,
+        diskCache: rpi && parsed.diskCache === true,
+        // Transfer settings remembered from the last download. An empty
+        // string is a valid remembered state ("use the server's default");
+        // only data written before these existed falls back to the defaults.
+        maxRetries: typeof parsed.maxRetries === "string" ? parsed.maxRetries : "",
+        numThreads: typeof parsed.numThreads === "string" ? parsed.numThreads : "2",
+      };
     }
   } catch {
     // Ignore unreadable or malformed values.
@@ -2850,7 +2861,7 @@ function loadUrlOptions(): { debrid: DebridChoice; rpi: boolean; diskCache: bool
   // Nothing stored yet: the console keeps these separately from any site, in
   // install_pkg_url, where RPI starts on and everything else off. A site's
   // own RPI / disk-cache switches only affect installing from that site.
-  return { debrid: "none", rpi: true, diskCache: false };
+  return { debrid: "none", rpi: true, diskCache: false, maxRetries: "", numThreads: "2" };
 }
 
 function UrlDialog({
@@ -2875,9 +2886,10 @@ function UrlDialog({
   const [rpi, setRpi] = useState(() => loadUrlOptions().rpi);
   const [diskCache, setDiskCache] = useState(() => loadUrlOptions().diskCache);
   // Download-only transfer settings; empty max retries means "use the
-  // server's default". Threads defaults to 2 and is capped at 6.
-  const [maxRetries, setMaxRetries] = useState("");
-  const [numThreads, setNumThreads] = useState("2");
+  // server's default". Threads defaults to 2 and is capped at 6. Both are
+  // remembered between dialogs like the debrid/RPI choices above.
+  const [maxRetries, setMaxRetries] = useState(() => loadUrlOptions().maxRetries);
+  const [numThreads, setNumThreads] = useState(() => loadUrlOptions().numThreads);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInstall = mode === "install";
@@ -2896,12 +2908,14 @@ function UrlDialog({
           realdebrid: debrid === "realdebrid",
           rpi,
           diskCache,
+          maxRetries,
+          numThreads,
         }),
       );
     } catch {
       // Storage can be unavailable in private modes.
     }
-  }, [debrid, rpi, diskCache]);
+  }, [debrid, rpi, diskCache, maxRetries, numThreads]);
 
   const canSubmit = Boolean(url.trim()) && (isInstall || Boolean(fileName.trim()));
 

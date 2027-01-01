@@ -30,10 +30,12 @@ set(EZREMOTE_CLIENT_COMMON_SOURCES
   source/filehost/realdebrid.cpp
   source/filehost/directhost.cpp
   source/filehost/gdrive.cpp
+  source/filehost/hshop.cpp
   source/filehost/filehost.cpp
   source/filehost/1fichier.cpp
   source/filehost/mediafire.cpp
   source/filehost/pixeldrain.cpp
+  source/filehost/vimm.cpp
   source/server/http_server.cpp
   source/actions.cpp
   source/activity.cpp

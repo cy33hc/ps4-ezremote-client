@@ -8,6 +8,7 @@
 
 AllDebridHost::AllDebridHost(const std::string &url) : FileHost(url)
 {
+    SetReferer(UrlOrigin(url));
 }
 
 bool AllDebridHost::IsValidUrl()

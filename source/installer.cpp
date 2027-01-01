@@ -1442,7 +1442,7 @@ namespace INSTALLER
 	}
 
 	std::string StoreFileHostBgData(const std::string &hash, const std::string &host,
-	                                const std::string &path, uint64_t size)
+	                                const std::string &path, uint64_t size, const std::string &referer)
 	{
 		json_object *history_item_obj = json_object_new_object();
 		JsonObjectRef history_item_ref(history_item_obj);
@@ -1453,6 +1453,7 @@ namespace INSTALLER
 		json_object_object_add(history_item_obj, "password", json_object_new_string(""));
 		json_object_object_add(history_item_obj, "type", json_object_new_int(CLIENT_TYPE_FILEHOST));
 		json_object_object_add(history_item_obj, "file_size", json_object_new_uint64(size));
+		json_object_object_add(history_item_obj, "referer", json_object_new_string(referer.c_str()));
 
 		const char *params_str = json_object_to_json_string(history_item_obj);
 
